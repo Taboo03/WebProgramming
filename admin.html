@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DriveWave LOOP - 관리자 페이지</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Pretendard", sans-serif; }
+    body { background: #090f1d; color: #f8fafc; padding: 28px 20px; line-height: 1.5; }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 12px; }
+    h1 { font-size: 20px; font-weight: 800; }
+    a.back { color: #38bdf8; text-decoration: none; font-size: 13px; font-weight: 700; }
+    .card { background: #111a2e; border: 1px solid #1f2d47; border-radius: 14px; padding: 20px; margin-bottom: 18px; }
+    .login-row { display: flex; gap: 8px; margin-top: 10px; }
+    input { flex: 1; background: #0b1222; border: 1px solid #304366; color: #fff; padding: 10px 12px; border-radius: 8px; font-size: 13px; outline: none; }
+    button { background: #2563eb; color: #fff; border: none; padding: 9px 16px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; }
+    button.danger { background: rgba(244, 63, 94, 0.16); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.45); padding: 5px 10px; font-size: 12px; }
+    button.danger:hover { background: #f43f5e; color: #fff; }
+    .post-item { background: #0b1222; border: 1px solid #1f2d47; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+    .post-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+    .meta { font-size: 12px; color: #94a3b8; }
+    .body { font-size: 13px; color: #e2e8f0; margin: 6px 0 10px; }
+    .comments { border-top: 1px solid #1f2d47; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .comment-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #cbd5e1; gap: 10px; }
+    .hint { font-size: 12px; color: #94a3b8; margin-top: 8px; }
+    .msg { font-size: 12px; color: #38bdf8; margin-top: 8px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🛡️ DriveWave LOOP 관리자 패널</h1>
+      <a href="/" class="back">← 메인 사이트로 돌아가기</a>
+    </header>
+
+    <div class="card" id="loginCard">
+      <h3>관리자 인증</h3>
+      <p class="hint">부적절한 피드 글·댓글을 삭제하려면 관리자 비밀번호를 입력하세요. (기본값: <code>drivewave-admin</code>)</p>
+      <div class="login-row">
+        <input type="password" id="adminKeyInput" placeholder="관리자 비밀번호 입력" />
+        <button type="button" onclick="verifyAdmin()">인증하기</button>
+      </div>
+      <div class="msg" id="loginMsg"></div>
+    </div>
+
+    <div class="card" id="dashboardCard" style="display: none;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3>유저 공유 경로 &amp; 댓글 관리 (<span id="postCount">0</span>건)</h3>
+        <button type="button" onclick="loadPosts()">새로고침</button>
+      </div>
+      <div id="adminPostList"></div>
+    </div>
+  </div>
+
+  <script>
+    let adminKey = '';
+
+    async function verifyAdmin() {
+      const key = document.getElementById('adminKeyInput').value.trim();
+      const msg = document.getElementById('loginMsg');
+      if (!key) return;
+
+      const res = await fetch('/api/admin/verify', {
+        method: 'POST',
+        headers: { 'X-Admin-Key': key }
+      });
+
+      if (!res.ok) {
+        msg.textContent = '❌ 관리자 비밀번호가 일치하지 않습니다.';
+        return;
+      }
+
+      adminKey = key;
+      document.getElementById('loginCard').style.display = 'none';
+      document.getElementById('dashboardCard').style.display = 'block';
+      loadPosts();
+    }
+
+    async function loadPosts() {
+      const res = await fetch('/api/bootstrap');
+      const data = await res.json();
+      const posts = data.feedPosts || [];
+      document.getElementById('postCount').textContent = posts.length;
+
+      const box = document.getElementById('adminPostList');
+      if (posts.length === 0) {
+        box.innerHTML = '<p class="hint">등록된 유저 피드 글이 없습니다.</p>';
+        return;
+      }
+
+      box.innerHTML = posts.map(p => `
+        <div class="post-item">
+          <div class="post-top">
+            <div>
+              <strong>${esc(p.title)}</strong>
+              <span class="meta"> • 👤 ${esc(p.author)} • ${esc(p.conditionTag)} • ❤️ ${p.likes} • ${esc(p.createdAtLabel)}</span>
+            </div>
+            <button type="button" class="danger" onclick="deletePost('${p.id}')">글 삭제</button>
+          </div>
+          <p class="body">${esc(p.review)}</p>
+          ${p.comments && p.comments.length ? `
+            <div class="comments">
+              ${p.comments.map(c => `
+                <div class="comment-row">
+                  <span>💬 <strong>${esc(c.author)}</strong>: ${esc(c.text)}</span>
+                  <button type="button" class="danger" onclick="deleteComment('${c.id}')">댓글 삭제</button>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+    }
+
+    async function deletePost(postId) {
+      if (!confirm('이 게시글과 달린 댓글을 모두 삭제할까요?')) return;
+      const res = await fetch(`/api/feed/${encodeURIComponent(postId)}`, {
+        method: 'DELETE',
+        headers: { 'X-Admin-Key': adminKey }
+      });
+      if (res.ok) loadPosts();
+    }
+
+    async function deleteComment(commentId) {
+      if (!confirm('이 댓글을 삭제할까요?')) return;
+      const res = await fetch(`/api/admin/comments/${encodeURIComponent(commentId)}`, {
+        method: 'DELETE',
+        headers: { 'X-Admin-Key': adminKey }
+      });
+      if (res.ok) loadPosts();
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+  </script>
+</body>
+</html>
