@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DriveWave LOOP - 목포대(청계) 무정차 드라이브 코스</title>
+  <title>DriveWave LOOP - 내 위치 출발 무정차 드라이브 코스</title>
   <!-- Leaflet 실제 지도 (jsDelivr CDN - 국내 빠르고 안정적) -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="style.css">
@@ -17,11 +17,11 @@
     <div class="header-container">
       <div class="logo" onclick="window.scrollTo({top: 0, behavior: 'smooth'})">
         <span class="logo-icon">🛞</span>
-        <span class="logo-text">DriveWave <em class="campus-badge">목포대 청계</em></span>
+        <span class="logo-text">DriveWave <em class="campus-badge">무정차 LOOP</em></span>
       </div>
 
       <nav class="nav-links">
-        <a href="#courses" class="active">추천 TOP 4</a>
+        <a href="#courses" class="active">추천 코스</a>
         <a href="#loop-planner">경로 커스텀 &amp; 지도</a>
         <a href="#community">주변 경로 피드</a>
         <button type="button" class="btn-dice-sm" onclick="pickRandomCourse()">🎲 랜덤 추천</button>
@@ -32,12 +32,39 @@
 
   <main class="main-container">
 
+    <!-- 1.5 위치 권한 거부/실패 시 명시 안내 배너 + 즉시 위치 검색 -->
+    <div class="location-banner" id="locationPermissionBanner" style="display: none;">
+      <div class="location-banner-top">
+        <div class="location-banner-text">
+          <strong id="locationBannerTitle">⚠️ 위치 권한이 허용되지 않아 기본 위치로 표시 중입니다.</strong>
+          <span id="locationBannerDesc">
+            현재 위치 주변 코스를 보려면 브라우저 설정에서 위치를 허용하거나, 아래에서 출발 위치를 바로 입력해 주세요.
+          </span>
+        </div>
+        <div class="location-banner-actions">
+          <button type="button" class="btn-banner-gps" onclick="useRealGPSLocation()">🎯 위치 다시 요청</button>
+        </div>
+      </div>
+      <div class="banner-search-wrap">
+        <div class="origin-search-row">
+          <input
+            type="search"
+            id="bannerSearchInput"
+            placeholder="현재 위치 또는 출발지 바로 입력 (예: 강남역, 부산 해운대, 광주 상무지구, 목포대)"
+            onkeydown="if(event.key==='Enter'){ event.preventDefault(); searchBannerAddress(); }"
+          />
+          <button type="button" class="btn-origin-search" id="bannerSearchBtn" onclick="searchBannerAddress()">이 위치로 설정</button>
+        </div>
+        <ul class="origin-search-results" id="bannerSearchResults" style="display: none;"></ul>
+      </div>
+    </div>
+
     <!-- 2. 상단 컨텍스트 바: 실시간 청계면 날씨 + 추천 필터 -->
     <section class="hero-context-section">
-      <!-- 실시간 청계면 날씨 & 시간대 추천 -->
+      <!-- 실시간 위치 기반 날씨 & 시간대 추천 -->
       <div class="weather-card" id="weatherCard">
         <div class="weather-top">
-          <span class="region-pill">📍 전남 무안군 청계면 (목포대)</span>
+          <span class="region-pill" id="weatherRegionPill">📍 목포대학교 도림캠퍼스 정문</span>
           <span class="drive-status-badge status-good" id="driveStatusBadge">실시간 확인 중...</span>
         </div>
         <div class="weather-main">
@@ -45,16 +72,17 @@
           <div class="weather-info">
             <div class="weather-temp-row">
               <strong id="weatherTemp">--°C</strong>
-              <span id="weatherCond">청계면 날씨 불러오는 중</span>
+              <span id="weatherCond">현재 위치 날씨 불러오는 중</span>
             </div>
             <p class="weather-desc" id="weatherDesc">현재 날씨와 시간대에 맞는 드라이브 코스를 분석하고 있습니다.</p>
           </div>
         </div>
         <div class="weather-footer">
           <span class="weather-meta-item" id="weatherWind">💨 풍속 -- m/s</span>
-          <button type="button" class="btn-quick-pick" id="timePickBtn" onclick="applySmartRecommendation()">
-            ✨ 지금 딱 좋은 코스 보기
-          </button>
+          <div class="air-quality-pills">
+            <span class="dust-pill" id="weatherPm10">😷 미세먼지 --</span>
+            <span class="dust-pill" id="weatherPm25">초미세 --</span>
+          </div>
         </div>
       </div>
 
@@ -62,8 +90,8 @@
       <div class="filter-panel">
         <div class="filter-panel-header">
           <div>
-            <h1>목포대 출발, 안 내리고 한 바퀴</h1>
-            <p class="filter-sub">날씨·시간대 맞춤 TOP 4 코스를 바로 달리거나, 주변 명소를 조합해 피드에 공유해 보세요.</p>
+            <h1>내 위치 출발, 안 내리고 한 바퀴</h1>
+            <p class="filter-sub">어디서든 현재 위치 기준으로 드라이브스루(DT)·전망대 순환 코스를 자동 추천하고 직접 수정할 수 있습니다.</p>
           </div>
           <div class="header-action-group">
             <button type="button" class="btn-random-hero" onclick="pickRandomCourse()">🎲 오늘 뭐 돌지?</button>
@@ -72,35 +100,31 @@
 
         <div class="filter-controls-row">
           <div class="filter-chips" id="filterChips">
-            <button type="button" class="chip-btn active" data-filter="all" onclick="setTopFilter('all')">전체 TOP
-              4</button>
-            <button type="button" class="chip-btn" data-filter="short" onclick="setTopFilter('short')">⏱️ 45분
-              이하</button>
-            <button type="button" class="chip-btn" data-filter="sea" onclick="setTopFilter('sea')">🌊 바다·노을</button>
-            <button type="button" class="chip-btn" data-filter="night" onclick="setTopFilter('night')">🌙 야경</button>
-            <button type="button" class="chip-btn" data-filter="straight" onclick="setTopFilter('straight')">🛣️
-              무신호·직선</button>
-            <button type="button" class="chip-btn" data-filter="beginner" onclick="setTopFilter('beginner')">🔰 초보
-              추천</button>
+            <button type="button" class="chip-btn active" data-filter="all" onclick="setTopFilter('all')">전체</button>
+            <button type="button" class="chip-btn" data-filter="min30" onclick="setTopFilter('min30')">⏱️ 30분 컷</button>
+            <button type="button" class="chip-btn" data-filter="min60" onclick="setTopFilter('min60')">🕒 1시간 내외</button>
+            <button type="button" class="chip-btn" data-filter="min60plus" onclick="setTopFilter('min60plus')">🛣️ 1시간+ 여유</button>
+            <button type="button" class="chip-btn" data-filter="dt" onclick="setTopFilter('dt')">🚗 DT 포함</button>
+            <button type="button" class="chip-btn" data-filter="view" onclick="setTopFilter('view')">⛰️ 전망·야경</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 3. [1단] 오늘의 추천 코스 TOP 4 (항상 최대 4개 고정) -->
+    <!-- 3. [1단] 오늘의 추천 코스 6선 (3열 × 2줄) -->
     <section class="courses-section" id="courses">
       <div class="section-header-row">
         <div>
-          <div class="title-with-pill">
-            <h2>✨ 오늘의 추천 코스 TOP 4</h2>
-            <span class="algo-pill" id="algoReasonPill">날씨·시간대·인기 기반</span>
-          </div>
-          <span class="sub-desc">상단 추천은 항상 4개만 깔끔하게 유지됩니다. 유저가 공유한 모든 코스는 아래 피드에서 반경별로 찾아볼 수 있어요.</span>
+          <h2 id="topSectionTitle">✨ 오늘의 추천 코스 6선</h2>
+          <span class="sub-desc">위에서 원하는 시간·조건을 고른 뒤 [새 조합 뽑기]를 누르면 그 조건에 맞는 새 코스 6개를 조합해 드립니다.</span>
         </div>
+        <button type="button" class="btn-reroll-courses" onclick="rerollRecommendedCourses()">
+          🔄 새 조합 뽑기
+        </button>
       </div>
 
       <div class="card-grid" id="topCourseGrid">
-        <!-- JS 동적 렌더링 (최대 4개) -->
+        <!-- JS 동적 렌더링 (최대 6개) -->
       </div>
     </section>
 
@@ -119,34 +143,45 @@
           <button type="button" class="btn-share-custom" onclick="openShareModal()">
             💾 후기와 함께 피드에 공유
           </button>
-          <button type="button" class="btn-like-course" id="detailLikeBtn" onclick="toggleCourseLike(currentCourse.id)">
-            ❤️ <span id="detailLikeCount">0</span>
-          </button>
         </div>
       </div>
 
       <div class="planner-grid">
         <!-- 좌측 컨트롤 패널 -->
         <div class="route-control-panel">
-          <!-- 출발 & 복귀 원점 (하단 반경 필터의 기준 위치로도 사용됨) -->
-          <div class="panel-card">
-            <label class="step-label" for="startPointSelect">내 위치 / 출발·복귀 원점 (하단 반경 필터 기준)</label>
-            <div class="start-select-row">
-              <select id="startPointSelect" onchange="updateOriginFromPreset()">
-                <option value="34.9126,126.4385,목포대학교 도림캠퍼스 정문">📍 목포대학교 도림캠퍼스 (정문)</option>
-                <option value="34.9180,126.4330,목포대 기숙사 후문">📍 목포대 기숙사 / 후문 원룸촌</option>
-                <option value="34.9130,126.4170,무안 청계오거리">📍 무안 청계오거리 (1번 국도)</option>
-                <option value="34.8152,126.4632,남악신도시 전남도청">📍 남악신도시 (전남도청 앞)</option>
-                <option value="34.7955,126.4312,목포 평화광장">📍 목포 하당 평화광장</option>
-              </select>
+          <!-- 출발 & 복귀 원점 (통합 출발지 검색 + 최근 검색 칩) -->
+          <div class="panel-card origin-panel-card">
+            <label class="step-label">출발 &amp; 복귀 원점 (하단 반경 필터 기준)</label>
+            <div class="current-origin-bar">
+              <div class="current-origin-text">
+                <span class="origin-dot-live"></span>
+                <strong id="currentOriginDisplay">목포대학교 도림캠퍼스 정문</strong>
+              </div>
               <button type="button" class="btn-gps" id="gpsBtn" onclick="useRealGPSLocation()" title="실제 현재 위치(GPS) 사용">
                 🎯 내 위치
               </button>
             </div>
+
+            <div class="origin-search-wrap">
+              <div class="origin-search-row">
+                <input
+                  type="search"
+                  id="originSearchInput"
+                  placeholder="출발 위치 검색 (예: 강남역, 부산 해운대, 목포대)"
+                  onkeydown="if(event.key==='Enter'){ event.preventDefault(); searchOriginAddress(); }"
+                />
+                <button type="button" class="btn-origin-search" id="originSearchBtn" onclick="searchOriginAddress()">검색</button>
+              </div>
+              <ul class="origin-search-results" id="originSearchResults" style="display: none;"></ul>
+            </div>
+
+            <div class="recent-origins-row" id="recentOriginsRow">
+              <!-- JS 동적 렌더링 -->
+            </div>
           </div>
 
           <!-- 현재 경로 편집기 (타임라인) -->
-          <div class="panel-card">
+          <div class="panel-card timeline-panel-card">
             <div class="route-title-bar">
               <h3 id="currentCourseTitle">-</h3>
               <span class="nonstop-badge" id="currentCourseMeta">-</span>
@@ -232,24 +267,41 @@
             </div>
           </div>
 
-          <!-- 주변 관광 명소 & 드라이브 스팟 추가 패널 -->
+          <!-- 주변 관광 명소 & 드라이브 스팟 추가 패널 (실시간 Overpass API 연동) -->
           <div class="spot-explorer-card">
             <div class="spot-explorer-header">
               <div>
-                <h3>📍 근처 명소·스팟 눌러서 경로에 추가하기</h3>
-                <span class="spot-sub">목포·무안·신안·영암 주변 스팟을 클릭하면 현재 경로에 바로 합쳐집니다.</span>
+                <div class="spot-title-row">
+                  <h3>📍 현재 위치 기준 주변 명소·스팟</h3>
+                  <span class="spot-source-pill" id="spotSourcePill">실시간 탐색 중...</span>
+                </div>
+                <span class="spot-sub" id="spotSubText">출발지(또는 GPS) 반경 18km 내 실제 명소를 불러와 거리순으로 보여줍니다.</span>
               </div>
-              <div class="spot-cat-tabs" id="spotCatTabs">
-                <button type="button" class="spot-tab active" data-cat="all"
-                  onclick="setSpotCategory('all')">전체</button>
-                <button type="button" class="spot-tab" data-cat="sea" onclick="setSpotCategory('sea')">🌊 바다</button>
-                <button type="button" class="spot-tab" data-cat="night" onclick="setSpotCategory('night')">🌙
-                  야경·교량</button>
-                <button type="button" class="spot-tab" data-cat="sight" onclick="setSpotCategory('sight')">⛰️
-                  관광·전망</button>
-                <button type="button" class="spot-tab" data-cat="rest" onclick="setSpotCategory('rest')">☕
-                  휴식·카페</button>
+              <div class="spot-controls-right">
+                <select id="spotRadiusSelect" class="spot-radius-select" onchange="onSpotRadiusChange()" title="주변 스팟 탐색 반경">
+                  <option value="5000">반경 5km</option>
+                  <option value="10000">반경 10km</option>
+                  <option value="15000" selected>반경 15km</option>
+                  <option value="20000">반경 20km</option>
+                </select>
+                <select id="autoLoopDurationSelect" class="spot-radius-select" title="자동 루프 목표 주행 시간">
+                  <option value="any">시간 상관없음</option>
+                  <option value="30">⏱️ 30분</option>
+                  <option value="60">🕒 1시간</option>
+                  <option value="90">🛣️ 1시간 30분</option>
+                  <option value="120">🌄 2시간</option>
+                </select>
+                <button type="button" class="btn-auto-loop" onclick="generateAutoLoopAroundOrigin()" title="선택한 반경과 목표 시간에 맞춰 순환 루프 자동 생성">
+                  ✨ 주변 자동 루프 생성
+                </button>
               </div>
+            </div>
+            <div class="spot-cat-tabs" id="spotCatTabs">
+              <button type="button" class="spot-tab active" data-cat="all" onclick="setSpotCategory('all')">전체</button>
+              <button type="button" class="spot-tab" data-cat="rest" onclick="setSpotCategory('rest')">🚗 드라이브스루(DT)</button>
+              <button type="button" class="spot-tab" data-cat="sea" onclick="setSpotCategory('sea')">🌊 바다·자연뷰</button>
+              <button type="button" class="spot-tab" data-cat="night" onclick="setSpotCategory('night')">🌉 야경·대교</button>
+              <button type="button" class="spot-tab" data-cat="sight" onclick="setSpotCategory('sight')">⛰️ 전망·명소</button>
             </div>
 
             <div class="spot-grid" id="nearbySpotGrid">
@@ -311,7 +363,7 @@
   <!-- 6. 심플 푸터 -->
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>🛞 <strong>DriveWave LOOP</strong> — 목포대학교 청계캠퍼스 무정차 드라이브 가이드</span>
+      <span>🛞 <strong>DriveWave LOOP</strong> — 전국 어디서나 무정차 순환 드라이브 가이드</span>
       <span class="footer-note">
         <span id="backendStatusLabel">Flask + SQLite3 연동</span> •
         <a href="/admin" style="color:#64748b; text-decoration:none;">관리자</a>
@@ -407,6 +459,7 @@
   <div id="toastMsg" class="toast-msg"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=0a2dbf973c9bbccc1394942173826fc4&libraries=services&autoload=false"></script>
   <script src="app.js"></script>
 </body>
 

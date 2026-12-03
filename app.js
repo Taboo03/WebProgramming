@@ -252,6 +252,71 @@ let originPoint = {
 let leafletMap = null;
 let routeLayerGroup = null;
 let spotLayerGroup = null;
+let activeNearbySpots = structuredClone(NEARBY_SPOTS);
+let spotSearchRadiusM = 15000;
+let dynamicLocalCourses = [];
+let isLoadingLocalCourses = false;
+let currentOsrmStats = null;
+let osrmRequestSeq = 0;
+let overpassRequestSeq = 0;
+let kakaoServicesPromise = null;
+
+function ensureKakaoServices() {
+  if (typeof window.kakao === 'undefined' || !window.kakao.maps) {
+    return Promise.resolve(null);
+  }
+  if (!kakaoServicesPromise) {
+    kakaoServicesPromise = new Promise((resolve) => {
+      try {
+        window.kakao.maps.load(() => {
+          if (window.kakao.maps.services) {
+            resolve({
+              places: new window.kakao.maps.services.Places(),
+              geocoder: new window.kakao.maps.services.Geocoder()
+            });
+          } else {
+            resolve(null);
+          }
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return kakaoServicesPromise;
+}
+
+function kakaoKeywordSearch(places, keyword, options = {}) {
+  return new Promise((resolve) => {
+    places.keywordSearch(
+      keyword,
+      (data, status) => {
+        if (status === window.kakao.maps.services.Status.OK && Array.isArray(data)) {
+          resolve(data);
+        } else {
+          resolve([]);
+        }
+      },
+      options
+    );
+  });
+}
+
+function kakaoCategorySearch(places, code, options = {}) {
+  return new Promise((resolve) => {
+    places.categorySearch(
+      code,
+      (data, status) => {
+        if (status === window.kakao.maps.services.Status.OK && Array.isArray(data)) {
+          resolve(data);
+        } else {
+          resolve([]);
+        }
+      },
+      options
+    );
+  });
+}
 
 // ============================================================================
 // 5. 스토어 로드/저장 (추후 Flask + SQLite API로 교체할 레이어)
@@ -284,14 +349,19 @@ function saveStore() {
 }
 
 // ============================================================================
-// 6. 초기화 (Flask + SQLite 서버 연동 우선, 실패 시 localStorage 폴백)
+// 6. 초기화 (Flask + SQLite 서버 연동 + 첫 접속 시 자동 위치 권한 요청)
 // ============================================================================
 window.addEventListener('DOMContentLoaded', async () => {
   initLeafletMap();
-  fetchCheonggyeWeather();
+  fetchWeatherForOrigin();
+  fetchNearbySpotsForOrigin();
   await syncFromServerApi();
-  if (!applyRouteFromQueryString(window.location.search, true)) {
+
+  const loadedFromLink = applyRouteFromQueryString(window.location.search, true);
+  if (!loadedFromLink) {
     selectCourseById(currentCourse.id, false);
+    // 첫 접속 시 자동으로 위치 권한 요청 (거부 시 상단 안내 배너 + 직접 검색 유도)
+    requestGPSLocation({ isAutoOnLoad: true });
   }
 });
 
@@ -322,9 +392,12 @@ async function syncFromServerApi() {
 }
 
 // ============================================================================
-// 7. 실시간 청계면 날씨 (Open-Meteo 무료 API)
+// 7. 실시간 위치 기반 날씨 (Open-Meteo 무료 API, 출발지/GPS 연동)
 // ============================================================================
-async function fetchCheonggyeWeather() {
+async function fetchWeatherForOrigin() {
+  const regionPill = document.getElementById('weatherRegionPill');
+  if (regionPill) regionPill.textContent = `📍 ${originPoint.name}`;
+
   const hour = new Date().getHours();
   const isNight = hour >= 19 || hour < 6;
   const isSunset = hour >= 16 && hour < 19;
@@ -335,12 +408,20 @@ async function fetchCheonggyeWeather() {
   else smartRecommendedCourseId = '1004-bridge-loop';
 
   try {
-    const url =
-      'https://api.open-meteo.com/v1/forecast?latitude=34.9126&longitude=126.4385' +
+    const weatherUrl =
+      `https://api.open-meteo.com/v1/forecast?latitude=${originPoint.lat}&longitude=${originPoint.lng}` +
       '&current=temperature_2m,weather_code,wind_speed_10m&timezone=Asia%2FSeoul';
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Weather API error');
-    const data = await res.json();
+    const airUrl =
+      `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${originPoint.lat}&longitude=${originPoint.lng}` +
+      '&current=pm10,pm2_5&timezone=Asia%2FSeoul';
+
+    const [weatherRes, airRes] = await Promise.all([
+      fetch(weatherUrl),
+      fetch(airUrl).catch(() => null)
+    ]);
+
+    if (!weatherRes.ok) throw new Error('Weather API error');
+    const data = await weatherRes.json();
 
     const temp = Math.round(data.current.temperature_2m);
     const code = data.current.weather_code;
@@ -349,6 +430,13 @@ async function fetchCheonggyeWeather() {
     const parsed = interpretWeatherCode(code, isNight, parseFloat(windMs));
     weatherContext.isBadWeather = parsed.isBadWeather;
     updateWeatherUI(temp, windMs, parsed, isSunset, isNight);
+
+    if (airRes && airRes.ok) {
+      const airData = await airRes.json();
+      updateAirQualityUI(airData?.current?.pm10, airData?.current?.pm2_5);
+    } else {
+      updateAirQualityUI(null, null);
+    }
   } catch {
     const fallback = {
       icon: isNight ? '🌙' : '⛅',
@@ -358,9 +446,42 @@ async function fetchCheonggyeWeather() {
       isBadWeather: false
     };
     updateWeatherUI(15, '2.4', fallback, isSunset, isNight);
+    updateAirQualityUI(null, null);
   }
 
   renderTop4Courses();
+}
+
+function getKoreanDustGrade(val, isPm25 = false) {
+  if (val == null || Number.isNaN(Number(val))) {
+    return { label: '확인불가', cls: '' };
+  }
+  const n = Math.round(Number(val));
+  if (isPm25) {
+    if (n <= 15) return { label: `좋음(${n})`, cls: 'dust-good' };
+    if (n <= 35) return { label: `보통(${n})`, cls: 'dust-normal' };
+    if (n <= 75) return { label: `나쁨(${n})`, cls: 'dust-bad' };
+    return { label: `매우나쁨(${n})`, cls: 'dust-verybad' };
+  }
+  if (n <= 30) return { label: `좋음(${n})`, cls: 'dust-good' };
+  if (n <= 80) return { label: `보통(${n})`, cls: 'dust-normal' };
+  if (n <= 150) return { label: `나쁨(${n})`, cls: 'dust-bad' };
+  return { label: `매우나쁨(${n})`, cls: 'dust-verybad' };
+}
+
+function updateAirQualityUI(pm10, pm25) {
+  const el10 = document.getElementById('weatherPm10');
+  const el25 = document.getElementById('weatherPm25');
+  if (el10) {
+    const g10 = getKoreanDustGrade(pm10, false);
+    el10.textContent = `😷 미세먼지 ${g10.label}`;
+    el10.className = `dust-pill ${g10.cls}`;
+  }
+  if (el25) {
+    const g25 = getKoreanDustGrade(pm25, true);
+    el25.textContent = `초미세 ${g25.label}`;
+    el25.className = `dust-pill ${g25.cls}`;
+  }
 }
 
 function interpretWeatherCode(code, isNight, windMs) {
@@ -422,13 +543,20 @@ function updateWeatherUI(temp, windMs, info, isSunset, isNight) {
   }
 
   document.getElementById('weatherDesc').textContent = desc;
-  document.getElementById('timePickBtn').textContent = pickBtnText;
-  document.getElementById('algoReasonPill').textContent = algoPill;
+  const pickBtnEl = document.getElementById('timePickBtn');
+  if (pickBtnEl) pickBtnEl.textContent = pickBtnText;
+  const algoPillEl = document.getElementById('algoReasonPill');
+  if (algoPillEl) algoPillEl.textContent = algoPill;
 }
 
 function applySmartRecommendation() {
+  if (!isOriginNearMokpo() && dynamicLocalCourses.length > 0) {
+    selectCourseById(dynamicLocalCourses[0].id, true);
+    showToast(`✨ [${originPoint.name}] 현재 날씨·시간대에 맞는 주변 추천 코스를 선택했습니다!`);
+    return;
+  }
   selectCourseById(smartRecommendedCourseId, true);
-  showToast('✨ 현재 청계면 날씨·시간대에 가장 잘 맞는 코스를 선택했습니다!');
+  showToast(`✨ [${originPoint.name}] 현재 날씨·시간대에 가장 잘 맞는 코스를 선택했습니다!`);
 }
 
 // ============================================================================
@@ -439,11 +567,41 @@ function setTopFilter(filterKey) {
   document.querySelectorAll('#filterChips .chip-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.filter === filterKey);
   });
+
+  // 시간 필터와 탐색 반경 충돌 방지: 1시간 이상 코스는 반경 자동 확장
+  if (ensureRadiusForFilter(filterKey)) {
+    fetchNearbySpotsForOrigin(false);
+    return;
+  }
+
   renderTop4Courses();
 }
 
+function ensureRadiusForFilter(filterKey) {
+  let neededM = 0;
+  if (filterKey === 'min60' && spotSearchRadiusM < 15000) neededM = 15000;
+  if (filterKey === 'min60plus' && spotSearchRadiusM < 20000) neededM = 20000;
+  if (!neededM) return false;
+
+  spotSearchRadiusM = neededM;
+  const sel = document.getElementById('spotRadiusSelect');
+  if (sel) sel.value = String(neededM);
+  showToast(`🛣️ 선택한 주행 시간에 맞춰 스팟 탐색 반경을 ${neededM / 1000}km로 자동 확장했습니다!`);
+  return true;
+}
+
+function onSpotRadiusChange() {
+  const sel = document.getElementById('spotRadiusSelect');
+  spotSearchRadiusM = parseInt(sel?.value || '15000', 10);
+  fetchNearbySpotsForOrigin(false);
+  showToast(`📍 주변 스팟 탐색 반경을 ${spotSearchRadiusM / 1000}km로 변경했습니다.`);
+}
+
+function isOriginNearMokpo() {
+  return haversineKm(originPoint.lat, originPoint.lng, 34.9126, 126.4385) <= 35;
+}
+
 function getAllCoursesPool() {
-  // 공식 코스 + 인기 유저 공유 피드까지 알고리즘 후보군에 포함 (그래도 노출은 항상 TOP 4만!)
   const feedAsCourses = store.feedPosts.map(p => ({
     id: p.id,
     title: p.title,
@@ -460,12 +618,24 @@ function getAllCoursesPool() {
     waypoints: p.waypoints,
     isUserFeed: true
   }));
-  return [...store.officialCourses, ...feedAsCourses];
+
+  // 목포권 외 지역(서울·부산·광주 등)을 검색/GPS로 잡았을 때는 해당 지역 자동 생성 6선 + 반경 35km 내 유저 피드 사용!
+  if (!isOriginNearMokpo()) {
+    const nearbyFeed = feedAsCourses.filter(c => getRouteDistanceFromOrigin(c.waypoints) <= 35);
+    return [...dynamicLocalCourses, ...nearbyFeed];
+  }
+
+  return [...dynamicLocalCourses, ...store.officialCourses, ...feedAsCourses];
+}
+
+function courseHasDT(c) {
+  if (c.hasDT) return true;
+  return (c.waypoints || []).some(w => /DT|드라이브\s*스루|맥드라이브/i.test(w.name || ''));
 }
 
 function scoreCourseForAlgorithm(c) {
-  let score = c.likes * 1.2;
-  if (!c.isUserFeed) score += 10; // 검증된 기본 코스에 약간의 기본 가중치
+  let score = (c.likes || 0) * 1.2;
+  if (!c.isUserFeed) score += 10;
   if (weatherContext.isBadWeather && (c.theme === 'straight' || c.beginnerFriendly)) score += 25;
   if (weatherContext.isSunset && c.theme === 'sea') score += 22;
   if (weatherContext.isNight && c.theme === 'night') score += 22;
@@ -475,24 +645,39 @@ function scoreCourseForAlgorithm(c) {
 
 function renderTop4Courses() {
   const grid = document.getElementById('topCourseGrid');
-  let pool = getAllCoursesPool().filter(c => {
-    if (topFilter === 'short' && c.durationMin > 45) return false;
-    if (topFilter === 'sea' && c.theme !== 'sea') return false;
-    if (topFilter === 'night' && c.theme !== 'night') return false;
-    if (topFilter === 'straight' && c.theme !== 'straight' && !c.lowSignals) return false;
-    if (topFilter === 'beginner' && !c.beginnerFriendly) return false;
-    return true;
-  });
+  const titleEl = document.getElementById('topSectionTitle');
+  const nearMokpo = isOriginNearMokpo();
+  const originShort = originPoint.name.split(' ')[0].replace(/\(.*\)/, '').trim() || '출발지';
 
-  // 알고리즘 점수순 정렬 후 딱 4개만 자르기!
-  const top4 = pool.sort((a, b) => scoreCourseForAlgorithm(b) - scoreCourseForAlgorithm(a)).slice(0, 4);
+  if (titleEl) {
+    titleEl.textContent = nearMokpo
+      ? '✨ 오늘의 추천 코스 6선'
+      : `✨ [${originPoint.name}] 주변 추천 코스 6선`;
+  }
 
-  if (top4.length === 0) {
-    grid.innerHTML = `<div class="empty-courses-state">해당 조건의 추천 코스가 없습니다. 다른 필터를 선택해 보세요.</div>`;
+  if (isLoadingLocalCourses && !nearMokpo) {
+    grid.innerHTML = `<div class="empty-courses-state">🔍 [${escapeHtml(originPoint.name)}] 주변 실제 명소로 추천 드라이브 코스 6선을 생성하는 중입니다...</div>`;
     return;
   }
 
-  grid.innerHTML = top4.map((c, idx) => {
+  let pool = getAllCoursesPool().filter(c => {
+    if (topFilter === 'min30' && c.durationMin > 38) return false;
+    if (topFilter === 'min60' && (c.durationMin <= 38 || c.durationMin > 70)) return false;
+    if (topFilter === 'min60plus' && c.durationMin <= 70) return false;
+    if (topFilter === 'dt' && !courseHasDT(c)) return false;
+    if (topFilter === 'view' && c.theme !== 'night' && c.theme !== 'sea') return false;
+    return true;
+  });
+
+  // 알고리즘 점수순 정렬 후 6개(3열 × 2줄) 노출!
+  const top6 = pool.sort((a, b) => scoreCourseForAlgorithm(b) - scoreCourseForAlgorithm(a)).slice(0, 6);
+
+  if (top6.length === 0) {
+    grid.innerHTML = `<div class="empty-courses-state">해당 조건의 추천 코스가 없습니다. '전체'를 선택하거나 우측 상단 [🔄 새 조합 뽑기]를 눌러보세요.</div>`;
+    return;
+  }
+
+  grid.innerHTML = top6.map((c, idx) => {
     const wpNames = c.waypoints.map(w => w.name.split(' ')[0]).join(' ➔ ');
     const isLiked = store.likedIds.includes(c.id);
     const isSelected = !isBlankCustomMode && currentCourse && currentCourse.id === c.id;
@@ -501,11 +686,11 @@ function renderTop4Courses() {
       <article class="course-card ${isSelected ? 'selected' : ''}" data-id="${c.id}" onclick="selectCourseById('${c.id}', true)">
         <div class="card-banner" style="background: ${c.gradient}">
           <div class="card-top-badges">
-            <span class="badge-theme">TOP ${idx + 1} • ${escapeHtml(c.themeLabel)}</span>
-            <span class="badge-loop">${c.isUserFeed ? '유저 인기' : '원점 복귀'}</span>
+            <span class="badge-theme">추천 ${idx + 1} • ${escapeHtml(c.themeLabel)}</span>
+            <span class="badge-loop">⏱️ 약 ${c.durationMin}분</span>
           </div>
           <div class="card-loop-graphic">
-            목포대 ➔ ${escapeHtml(wpNames)} ➔ 목포대
+            ${escapeHtml(originShort)} ➔ ${escapeHtml(wpNames)} ➔ ${escapeHtml(originShort)}
           </div>
         </div>
         <div class="card-body">
@@ -516,21 +701,51 @@ function renderTop4Courses() {
           </div>
           <div class="card-specs">
             <div class="card-spec-left">
-              <span>⏱️ ${c.durationMin}분</span>
+              <span>⏱️ 약 ${c.durationMin}분</span>
               <span>🛣️ ${c.distanceKm}km</span>
             </div>
             <div class="card-spec-right">
-              <button
-                type="button"
-                class="card-like-pill ${isLiked ? 'liked' : ''}"
-                onclick="event.stopPropagation(); toggleCourseLike('${c.id}')"
-              >❤️ ${c.likes}</button>
+              ${c.isDynamic
+        ? `<span style="font-size:11px;color:#38bdf8;font-weight:700;">지도에서 보기 ➔</span>`
+        : `<button type="button" class="card-like-pill ${isLiked ? 'liked' : ''}" onclick="event.stopPropagation(); toggleCourseLike('${c.id}')">❤️ ${c.likes}</button>`
+      }
             </div>
           </div>
         </div>
       </article>
     `;
   }).join('');
+}
+
+function rerollRecommendedCourses() {
+  if (!activeNearbySpots || activeNearbySpots.length === 0) {
+    showToast('주변 스팟을 불러오는 중입니다. 잠시 후 다시 눌러주세요!');
+    return;
+  }
+
+  if (ensureRadiusForFilter(topFilter)) {
+    fetchNearbySpotsForOrigin(true);
+    return;
+  }
+
+  dynamicLocalCourses = buildDynamicCoursesForLocation(originPoint, activeNearbySpots, true, topFilter);
+  if (isOriginNearMokpo()) {
+    dynamicLocalCourses.forEach((c, i) => { c.likes = 85 - i * 2; });
+  }
+  renderTop4Courses();
+  if (dynamicLocalCourses.length > 0) {
+    selectCourseById(dynamicLocalCourses[0].id, false);
+  }
+
+  const filterNames = {
+    all: '전체',
+    min30: '30분 컷',
+    min60: '1시간 내외',
+    min60plus: '1시간+ 여유',
+    dt: 'DT 포함',
+    view: '전망·야경'
+  };
+  showToast(`🔄 [${filterNames[topFilter] || '전체'}] 조건으로 새로운 추천 코스 6선을 조합했습니다!`);
 }
 
 function pickRandomCourse() {
@@ -553,6 +768,7 @@ function selectCourseById(courseId, shouldScroll = false) {
   isBlankCustomMode = false;
   activeWaypoints = structuredClone(found.waypoints);
   isRouteModified = false;
+  currentOsrmStats = null;
 
   refreshAllViews();
 
@@ -590,7 +806,7 @@ function clearWaypointsOnly() {
 }
 
 function addSpotToRoute(spotId) {
-  const spot = NEARBY_SPOTS.find(s => s.id === spotId);
+  const spot = activeNearbySpots.find(s => s.id === spotId) || NEARBY_SPOTS.find(s => s.id === spotId);
   if (!spot) return;
 
   const existingIdx = activeWaypoints.findIndex(w => w.name === spot.name);
@@ -632,6 +848,7 @@ function removeWaypoint(index) {
 }
 
 function markRouteModified() {
+  currentOsrmStats = null;
   if (isBlankCustomMode) {
     isRouteModified = true;
   } else {
@@ -651,9 +868,12 @@ function refreshAllViews() {
 }
 
 function estimateRouteStats(waypoints) {
-  if (!waypoints || waypoints.length === 0) return { distanceKm: 0, durationMin: 0 };
+  if (!waypoints || waypoints.length === 0) return { distanceKm: 0, durationMin: 0, isRealRoad: false };
+  if (currentOsrmStats) {
+    return { ...currentOsrmStats, isRealRoad: true };
+  }
   if (!isRouteModified && !isBlankCustomMode && currentCourse) {
-    return { distanceKm: currentCourse.distanceKm, durationMin: currentCourse.durationMin };
+    return { distanceKm: currentCourse.distanceKm, durationMin: currentCourse.durationMin, isRealRoad: false };
   }
 
   const pts = [originPoint, ...waypoints, originPoint];
@@ -663,7 +883,7 @@ function estimateRouteStats(waypoints) {
   }
   const roadKm = Math.max(5, Math.round(straightKm * 1.35));
   const durationMin = Math.max(12, Math.round((roadKm / 46) * 60));
-  return { distanceKm: roadKm, durationMin };
+  return { distanceKm: roadKm, durationMin, isRealRoad: false };
 }
 
 function haversineKm(lat1, lon1, lat2, lon2) {
@@ -715,14 +935,9 @@ function renderPlannerDetail() {
   document.getElementById('modifiedBadge').style.display = isRouteModified ? 'inline-flex' : 'none';
   document.getElementById('resetRouteBtn').style.display = isRouteModified ? 'inline-block' : 'none';
 
-  const likeBtn = document.getElementById('detailLikeBtn');
-  likeBtn.style.display = isBlankCustomMode ? 'none' : 'inline-flex';
-  if (!isBlankCustomMode && currentCourse) {
-    const liveObj = findCourseRawById(currentCourse.id);
-    const isLiked = store.likedIds.includes(currentCourse.id);
-    likeBtn.classList.toggle('liked', isLiked);
-    document.getElementById('detailLikeCount').textContent = liveObj ? liveObj.likes : currentCourse.likes;
-  }
+  const originDisplay = document.getElementById('currentOriginDisplay');
+  if (originDisplay) originDisplay.textContent = originPoint.name;
+  renderRecentOrigins();
 
   renderTimeline(activeWaypoints);
   renderSegmentQuickLinks(activeWaypoints);
@@ -779,6 +994,575 @@ function renderTimeline(waypoints) {
   listEl.innerHTML = html;
 }
 
+// ============================================================================
+// 주변 명소 실시간 탐색 + 해당 지역 추천 코스 TOP 4 자동 생성 (Overpass API)
+// ============================================================================
+function buildDynamicCoursesForLocation(origin, spots, shuffle = false, targetFilter = 'all') {
+  if (!spots || spots.length === 0) return [];
+  const shortOrigin = origin.name.split(' ')[0].replace(/\(.*\)/, '').trim() || '내 위치';
+  const workingSpots = shuffle ? [...spots].sort(() => Math.random() - 0.5) : spots;
+
+  function pickLoopWaypoints(preferredList, fallbackList, count, minDistKm = 0.8, maxDistKm = 20) {
+    const picked = [];
+    const pref = shuffle ? [...preferredList].sort(() => Math.random() - 0.5) : preferredList;
+    const fb = shuffle ? [...fallbackList].sort(() => Math.random() - 0.5) : fallbackList;
+    const candidates = [...pref, ...fb].filter(s => s.distKm >= minDistKm && s.distKm <= maxDistKm);
+    const pool = candidates.length > 0 ? candidates : workingSpots;
+
+    for (const sp of pool) {
+      if (picked.length >= count) break;
+      if (picked.some(p => p.name === sp.name)) continue;
+      if (picked.some(p => haversineKm(p.lat, p.lng, sp.lat, sp.lng) < 0.8)) continue;
+      picked.push(sp);
+    }
+    if (picked.length === 0 && workingSpots.length > 0) picked.push(workingSpots[0]);
+
+    picked.sort((a, b) => {
+      const angA = Math.atan2(a.lat - origin.lat, a.lng - origin.lng);
+      const angB = Math.atan2(b.lat - origin.lat, b.lng - origin.lng);
+      return angA - angB;
+    });
+    return picked;
+  }
+
+  function makeCourseObj({ id, title, theme, themeLabel, summary, specs, wps, hasDT, likes }) {
+    const pts = [origin, ...wps, origin];
+    let straightKm = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      straightKm += haversineKm(pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng);
+    }
+    const distanceKm = Math.max(6, Math.round(straightKm * 1.35));
+    const durationMin = Math.max(18, Math.round((distanceKm / 38) * 60));
+
+    return {
+      id,
+      title,
+      theme,
+      themeLabel,
+      durationMin,
+      distanceKm,
+      beginnerFriendly: true,
+      lowSignals: true,
+      hasDT: Boolean(hasDT),
+      likes,
+      gradient: getThemeGradient(theme),
+      summary,
+      specs,
+      isDynamic: true,
+      waypoints: wps.map(s => ({
+        name: s.name,
+        lat: s.lat,
+        lng: s.lng,
+        desc: `${s.desc} (원점에서 ${s.distKm}km)`
+      }))
+    };
+  }
+
+  const nearPool = workingSpots.filter(s => s.distKm >= 1.0 && s.distKm <= 7.5);
+  const midPool = workingSpots.filter(s => s.distKm >= 4.0 && s.distKm <= 14.0);
+  const farPool = workingSpots.filter(s => s.distKm >= 8.0 && s.distKm <= 22.0);
+  const dtPool = workingSpots.filter(s => s.cat === 'rest');
+  const seaSightPool = workingSpots.filter(s => s.cat === 'sea' || s.cat === 'sight');
+  const nightPool = workingSpots.filter(s => s.cat === 'night' || s.cat === 'sight');
+
+  // 특정 시간/조건 필터가 선택된 상태에서 [새 조합 뽑기]를 누른 경우 → 해당 조건에 맞춘 6개 코스 집중 생성!
+  if (targetFilter && targetFilter !== 'all') {
+    const tailored = [];
+    for (let i = 0; i < 6; i++) {
+      const rotatedSpots = [...workingSpots.slice(i * 2), ...workingSpots.slice(0, i * 2)];
+      let wps = [];
+      let theme = i % 2 === 0 ? 'sea' : 'night';
+      let themeLabel = '#맞춤코스 ✨';
+      let hasDT = false;
+      let specs = ['📍 조건 맞춤 조합'];
+
+      if (targetFilter === 'min30') {
+        wps = pickLoopWaypoints(rotatedSpots.filter(s => s.distKm <= 7.0), nearPool, 2, 0.8, 7.5);
+        themeLabel = '#30분컷 ⏱️';
+        specs = ['⏱️ 30분 컷', '🔰 근거리 순환'];
+      } else if (targetFilter === 'min60') {
+        wps = pickLoopWaypoints(rotatedSpots.filter(s => s.distKm >= 4.0 && s.distKm <= 14.0), midPool, 3, 3.0, 15.0);
+        themeLabel = '#1시간내외 🕒';
+        specs = ['🕒 1시간 내외', '⛰️ 알찬 순환'];
+      } else if (targetFilter === 'min60plus') {
+        wps = pickLoopWaypoints(rotatedSpots.filter(s => s.distKm >= 7.5), farPool, 4, 5.0, 22.0);
+        themeLabel = '#1시간+여유 🛣️';
+        specs = ['🛣️ 1시간+ 여유', '🌄 광역 루프'];
+      } else if (targetFilter === 'dt') {
+        const dtPick = dtPool.length > 0 ? [dtPool[i % dtPool.length]] : [];
+        wps = pickLoopWaypoints([...dtPick, ...rotatedSpots], workingSpots, 3, 0.5, 16.0);
+        themeLabel = '#드라이브스루 🚗';
+        hasDT = true;
+        specs = ['🚗 DT 포함', '☕ 무정차 픽업'];
+      } else if (targetFilter === 'view') {
+        const vPool = rotatedSpots.filter(s => s.cat === 'sight' || s.cat === 'night' || s.cat === 'sea');
+        wps = pickLoopWaypoints(vPool, seaSightPool, 3, 2.0, 18.0);
+        theme = i % 2 === 0 ? 'night' : 'sea';
+        themeLabel = '#전망·야경 ⛰️';
+        specs = ['⛰️ 전망·야경', '🌙 뷰포인트'];
+      }
+
+      if (wps.length > 0) {
+        const firstWpShort = wps[0].name.split(' ')[0];
+        tailored.push(
+          makeCourseObj({
+            id: `dyn_${targetFilter}_${i}_${Date.now()}`,
+            title: `${shortOrigin} ➔ ${firstWpShort} 순환 루프 ${i + 1}`,
+            theme,
+            themeLabel,
+            summary: `${origin.name} 출발, ${wps.map(w => w.name).join(' · ')} 구간을 도는 맞춤 무정차 루프`,
+            specs,
+            wps,
+            hasDT,
+            likes: 50 - i
+          })
+        );
+      }
+    }
+    return tailored;
+  }
+
+  const blueprints = [
+    {
+      id: 'dyn-30-quick',
+      title: `${shortOrigin} 30분 컷 가벼운 한 바퀴`,
+      theme: 'straight',
+      themeLabel: '#30분컷 ⏱️',
+      summary: `${origin.name} 인근 가까운 명소 2곳만 가볍게 돌고 복귀하는 부담 없는 순환 코스`,
+      specs: ['⏱️ 30분 컷', '🔰 초보 추천', '📍 자동 조합'],
+      wps: pickLoopWaypoints(nearPool, workingSpots, 2, 0.8, 8),
+      hasDT: false,
+      likes: 46
+    },
+    {
+      id: 'dyn-dt-quick',
+      title: `${shortOrigin} 드라이브스루(DT) 커피 + 뷰 루프`,
+      theme: 'sea',
+      themeLabel: '#드라이브스루 🚗',
+      summary: `차에서 안 내리고 DT 픽업 후 근처 뷰포인트까지 깔끔하게 도는 무정차 코스`,
+      specs: ['🚗 DT 포함', '⏱️ 30~50분', '📍 자동 조합'],
+      wps: pickLoopWaypoints([...dtPool.slice(0, 1), ...nearPool], workingSpots, 2, 0.5, 11),
+      hasDT: dtPool.length > 0,
+      likes: 44
+    },
+    {
+      id: 'dyn-60-scenic',
+      title: `${shortOrigin} 1시간 내외 전망·명소 순환 루프`,
+      theme: 'sea',
+      themeLabel: '#전망·명소 ⛰️',
+      summary: `${origin.name} 반경 내 탁 트인 전망·관광 스팟 3곳을 원형으로 이어 달리는 코스`,
+      specs: ['🕒 1시간 내외', '⛰️ 전망·명소', '📍 자동 조합'],
+      wps: pickLoopWaypoints(seaSightPool, midPool, 3, 2.5, 15),
+      hasDT: false,
+      likes: 42
+    },
+    {
+      id: 'dyn-60-night',
+      title: `${shortOrigin} 야경·수변 힐링 밤바리 루프`,
+      theme: 'night',
+      themeLabel: '#야경·밤바리 🌙',
+      summary: `저녁·심야 시간대에 ${origin.name} 주변 교량·수변·야경 포인트를 여유롭게 순환하는 코스`,
+      specs: ['🌙 야경·전망', '🕒 1시간 내외', '📍 자동 조합'],
+      wps: pickLoopWaypoints(nightPool, midPool.slice().reverse(), 3, 2.0, 16),
+      hasDT: false,
+      likes: 40
+    },
+    {
+      id: 'dyn-dt-mid',
+      title: `${shortOrigin} DT 픽업 + 명소 2곳 여유 드라이브`,
+      theme: 'straight',
+      themeLabel: '#DT·여유 🚗',
+      summary: `드라이브스루로 음료·간식을 챙겨 근처 명소 2곳을 천천히 둘러보는 무정차 루프`,
+      specs: ['🚗 DT 포함', '🕒 1시간 내외', '📍 자동 조합'],
+      wps: pickLoopWaypoints([...dtPool.slice(1, 2), ...dtPool.slice(0, 1), ...seaSightPool], midPool, 3, 1.5, 16),
+      hasDT: dtPool.length > 0,
+      likes: 38
+    },
+    {
+      id: 'dyn-long-grand',
+      title: `${shortOrigin} 1시간+ 광역 순환 풀코스`,
+      theme: 'sea',
+      themeLabel: '#광역·여유 🛣️',
+      summary: `시간 여유 있을 때 ${origin.name} 외곽까지 크게 한 바퀴 돌며 기분 전환하는 장거리 루프`,
+      specs: ['🛣️ 1시간+ 여유', '⛰️ 광역 명소', '📍 자동 조합'],
+      wps: pickLoopWaypoints(farPool, seaSightPool.slice().reverse(), 4, 4.0, 25),
+      hasDT: false,
+      likes: 36
+    }
+  ];
+
+  const courses = [];
+  const usedSignatures = new Set();
+  blueprints.forEach(bp => {
+    if (!bp.wps.length) return;
+    const sig = bp.wps.map(w => w.name).join('|');
+    if (usedSignatures.has(sig) && courses.length >= 4) return;
+    usedSignatures.add(sig);
+    courses.push(makeCourseObj(bp));
+  });
+
+  return courses;
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchBackupSpotsFromNominatim(origin) {
+  // Overpass 지연 시 Nominatim viewbox(반경 ~12km)로 무정차 드라이브 스팟 즉시 백업 탐색
+  const d = 0.12;
+  const viewbox = `${(origin.lng - d).toFixed(4)},${(origin.lat + d).toFixed(4)},${(origin.lng + d).toFixed(4)},${(origin.lat - d).toFixed(4)}`;
+  const queries = [
+    { q: '드라이브스루', cat: 'rest', desc: '차에서 안 내리고 픽업 가능한 드라이브스루(DT)' },
+    { q: '전망대', cat: 'sight', desc: '차로 지나며 풍경 감상하는 전망 포인트' },
+    { q: '호수공원', cat: 'night', desc: '야경·수변 도로 드라이브 포인트' },
+    { q: '대교', cat: 'night', desc: '탁 트인 교량 야경 드라이브 구간' }
+  ];
+
+  const results = await Promise.all(
+    queries.map(async (item) => {
+      try {
+        const url =
+          `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(item.q)}` +
+          `&bounded=1&viewbox=${viewbox}&limit=4&accept-language=ko`;
+        const res = await fetchWithTimeout(url, {}, 5000);
+        if (!res.ok) return [];
+        const data = await res.json();
+        return (Array.isArray(data) ? data : []).map((el, i) => ({
+          id: `nom_${item.cat}_${el.place_id || i}`,
+          name: (el.name || el.display_name.split(',')[0] || item.q).trim(),
+          cat: item.cat,
+          lat: parseFloat(Number(el.lat).toFixed(5)),
+          lng: parseFloat(Number(el.lon).toFixed(5)),
+          desc: item.desc
+        }));
+      } catch {
+        return [];
+      }
+    })
+  );
+
+  const seen = new Set();
+  return results.flat().filter(s => {
+    if (!s.name || seen.has(s.name)) return false;
+    seen.add(s.name);
+    return true;
+  });
+}
+
+async function fetchNearbySpotsFromKakao(origin) {
+  const kakaoSvc = await ensureKakaoServices();
+  if (!kakaoSvc) return null;
+
+  const center = new window.kakao.maps.LatLng(origin.lat, origin.lng);
+  const commonOpts = {
+    location: center,
+    radius: spotSearchRadiusM,
+    sort: window.kakao.maps.services.SortBy.DISTANCE
+  };
+
+  // 병렬 4종 조회: (1) 공식 관광명소 AT4, (2) 드라이브스루 카페/패스트푸드, (3) DT점, (4) 전망대
+  const [attractions, dtKeyword1, dtKeyword2, viewpoints] = await Promise.all([
+    kakaoCategorySearch(kakaoSvc.places, 'AT4', { ...commonOpts, size: 15 }),
+    kakaoKeywordSearch(kakaoSvc.places, '드라이브스루', { ...commonOpts, size: 12 }),
+    kakaoKeywordSearch(kakaoSvc.places, 'DT점', { ...commonOpts, size: 12 }),
+    kakaoKeywordSearch(kakaoSvc.places, '전망대', { ...commonOpts, size: 10 })
+  ]);
+
+  const seen = new Set();
+  const list = [];
+
+  function pushItem(item, forcedCat, forcedDesc) {
+    const name = (item.place_name || '').trim();
+    const lat = parseFloat(item.y);
+    const lng = parseFloat(item.x);
+    if (!name || Number.isNaN(lat) || Number.isNaN(lng) || seen.has(name)) return;
+
+    let cat = forcedCat;
+    let desc = forcedDesc;
+    const catDetail = item.category_name || '';
+
+    if (!cat) {
+      if (/해수욕장|해변|바다|항구|섬|산|계곡|폭포/.test(name + ' ' + catDetail)) {
+        cat = 'sea';
+        desc = '바다·자연 드라이브 뷰포인트';
+      } else if (/대교|교량|호수|공원|광장|야경|타워/.test(name + ' ' + catDetail)) {
+        cat = 'night';
+        desc = '야경·수변·교량 드라이브 명소';
+      } else {
+        cat = 'sight';
+        desc = (catDetail.split('>').pop() || '추천 관광명소').trim();
+      }
+    }
+
+    seen.add(name);
+    list.push({
+      id: `kakao_${item.id || list.length}`,
+      name,
+      cat,
+      lat: parseFloat(lat.toFixed(5)),
+      lng: parseFloat(lng.toFixed(5)),
+      desc: item.road_address_name ? `${desc} • ${item.road_address_name}` : desc
+    });
+  }
+
+  // 엄격한 DT 필터: 카페(CE7)/음식점(FD6) 카테고리 + 이름에 실제 DT/DT점/드라이브스루/맥드라이브 포함 (한글 바로 뒤 DT점 인식)
+  [...dtKeyword1, ...dtKeyword2].forEach(item => {
+    const nm = item.place_name || '';
+    const isFoodOrCafe = item.category_group_code === 'CE7' || item.category_group_code === 'FD6';
+    const hasDtName = /DT점|(?<![A-Za-z])DT(?![A-Za-z])|드라이브\s*스루|맥드라이브/i.test(nm);
+    if (isFoodOrCafe && hasDtName) {
+      pushItem(item, 'rest', '🚗 차에서 안 내리고 픽업 (드라이브스루)');
+    }
+  });
+
+  // 전망대도 실제 관광·전망·공원 계열만 필터 (식당·부동산 등 제외)
+  viewpoints.forEach(item => {
+    const catName = item.category_name || '';
+    if (item.category_group_code === 'AT4' || /관광|전망|공원|타워|산|명소|자연/.test(catName)) {
+      pushItem(item, 'sight', '⛰️ 차창 뷰·전망대 드라이브 스팟');
+    }
+  });
+
+  attractions.forEach(item => pushItem(item, null, '추천 드라이브 명소'));
+
+  return list;
+}
+
+async function fetchNearbySpotsForOrigin(autoSelectFirstCourse = false) {
+  const reqId = ++overpassRequestSeq;
+  const pill = document.getElementById('spotSourcePill');
+  const sub = document.getElementById('spotSubText');
+  if (pill) pill.textContent = '실시간 탐색 중...';
+
+  const isNearMokpo = isOriginNearMokpo();
+
+  if (isNearMokpo) {
+    dynamicLocalCourses = [];
+    isLoadingLocalCourses = false;
+    activeNearbySpots = enrichSpotsWithDistance(NEARBY_SPOTS);
+    renderNearbySpots();
+    renderTop4Courses();
+    if (autoSelectFirstCourse && currentCourse?.isDynamic) {
+      selectCourseById(store.officialCourses[0].id, false);
+    }
+  } else {
+    isLoadingLocalCourses = true;
+    renderTop4Courses();
+  }
+
+  const seenNames = new Set();
+  const dynamicList = [];
+  let sourceLabel = '';
+
+  if (isNearMokpo) {
+    NEARBY_SPOTS.forEach(s => {
+      seenNames.add(s.name);
+      dynamicList.push({ ...s });
+    });
+  }
+
+  // 1순위: 카카오 Places API (국내 DT + 관광명소 + 전망대 정확도 1위, 0.3초 응답!)
+  const kakaoSpots = await fetchNearbySpotsFromKakao(originPoint);
+  if (reqId !== overpassRequestSeq) return;
+
+  if (kakaoSpots && kakaoSpots.length > 0) {
+    kakaoSpots.forEach(s => {
+      if (!seenNames.has(s.name)) {
+        seenNames.add(s.name);
+        dynamicList.push(s);
+      }
+    });
+    const dtCount = dynamicList.filter(s => s.cat === 'rest').length;
+    sourceLabel = `카카오 실시간 ${Math.min(dynamicList.length, 32)}곳 (DT ${dtCount}곳)`;
+  } else {
+    // 2순위 폴백: 카카오 SDK 미로드 시 Overpass + Nominatim 백업
+    const query = `
+      [out:json][timeout:6];
+      (
+        node(around:10000,${originPoint.lat},${originPoint.lng})["drive_through"="yes"]["name"];
+        node(around:10000,${originPoint.lat},${originPoint.lng})["name"~"DT|드라이브스루|드라이브 스루",i];
+        node(around:10000,${originPoint.lat},${originPoint.lng})["tourism"~"viewpoint|attraction"]["name"];
+        node(around:14000,${originPoint.lat},${originPoint.lng})["natural"~"beach|peak"]["name"];
+        node(around:10000,${originPoint.lat},${originPoint.lng})["man_made"="bridge"]["name"];
+      );
+      out 45;
+    `;
+    const endpoints = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter'
+    ];
+    let elements = null;
+    for (const endpoint of endpoints) {
+      try {
+        const res = await fetchWithTimeout(
+          endpoint,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: 'data=' + encodeURIComponent(query)
+          },
+          6000
+        );
+        if (!res.ok) continue;
+        const data = await res.json();
+        if (data && Array.isArray(data.elements)) {
+          elements = data.elements;
+          break;
+        }
+      } catch { /* next mirror */ }
+    }
+    if (reqId !== overpassRequestSeq) return;
+
+    if (elements && elements.length > 0) {
+      elements.forEach((el, idx) => {
+        const tags = el.tags || {};
+        const name = (tags['name:ko'] || tags.name || '').trim();
+        const lat = el.lat ?? el.center?.lat;
+        const lng = el.lon ?? el.center?.lon;
+        if (!name || lat == null || lng == null || seenNames.has(name)) return;
+        const isDT = tags.drive_through === 'yes' || /DT|드라이브\s*스루/i.test(name);
+        let cat = 'sight';
+        let desc = '차창 밖 풍경·주요 드라이브 명소';
+        if (isDT) { cat = 'rest'; desc = '🚗 드라이브스루(DT)'; }
+        else if (tags.natural === 'beach' || tags.natural === 'peak') { cat = 'sea'; desc = '바다·자연 뷰포인트'; }
+        else if (tags.man_made === 'bridge') { cat = 'night'; desc = '교량·야경 드라이브 구간'; }
+        seenNames.add(name);
+        dynamicList.push({ id: `osm_${el.id || idx}`, name, cat, lat: parseFloat(Number(lat).toFixed(5)), lng: parseFloat(Number(lng).toFixed(5)), desc });
+      });
+    }
+
+    if (!isNearMokpo && dynamicList.length < 3) {
+      const backupSpots = await fetchBackupSpotsFromNominatim(originPoint);
+      if (reqId !== overpassRequestSeq) return;
+      backupSpots.forEach(s => {
+        if (!seenNames.has(s.name)) {
+          seenNames.add(s.name);
+          dynamicList.push(s);
+        }
+      });
+    }
+    sourceLabel = `OSM 실시간 ${Math.min(dynamicList.length, 32)}곳`;
+  }
+
+  isLoadingLocalCourses = false;
+
+  if (dynamicList.length === 0) {
+    activeNearbySpots = [];
+    dynamicLocalCourses = [];
+    if (pill) pill.textContent = '주변 스팟 없음';
+    if (sub) sub.textContent = '이 지역 반경 내 드라이브스루·전망대 데이터를 찾지 못했습니다.';
+    renderTop4Courses();
+    renderNearbySpots();
+    renderLeafletRoute();
+    return;
+  }
+
+  activeNearbySpots = enrichSpotsWithDistance(dynamicList).slice(0, 32);
+  if (pill) pill.textContent = sourceLabel;
+  if (sub) sub.textContent = `[${originPoint.name}] 반경 ${spotSearchRadiusM / 1000}km 내 드라이브스루(DT)·관광명소·전망대를 거리순으로 불러왔습니다.`;
+
+  if (!isNearMokpo) {
+    dynamicLocalCourses = buildDynamicCoursesForLocation(originPoint, activeNearbySpots, false, topFilter);
+    if (autoSelectFirstCourse && dynamicLocalCourses.length > 0) {
+      selectCourseById(dynamicLocalCourses[0].id, false);
+      showToast(`✨ [${originPoint.name}] 주변 무정차 드라이브 코스 TOP ${dynamicLocalCourses.length}을 생성했습니다!`);
+      return;
+    }
+  } else {
+    dynamicLocalCourses = [];
+  }
+
+  renderTop4Courses();
+  renderNearbySpots();
+  renderLeafletRoute();
+}
+
+function enrichSpotsWithDistance(spots) {
+  return spots
+    .map(s => ({
+      ...s,
+      distKm: parseFloat(haversineKm(originPoint.lat, originPoint.lng, s.lat, s.lng).toFixed(1))
+    }))
+    .sort((a, b) => a.distKm - b.distKm);
+}
+
+// 현재 위치 주변 명소를 선택한 목표 주행 시간에 맞춰 원형(방위각 순) 자동 순환 루프 생성!
+async function generateAutoLoopAroundOrigin() {
+  const durationVal = document.getElementById('autoLoopDurationSelect')?.value || 'any';
+
+  // 목표 주행 시간에 비해 현재 탐색 반경이 너무 좁으면 자동으로 반경 확장 후 재조회
+  let minRequiredRadius = 0;
+  if (durationVal === '60' && spotSearchRadiusM < 15000) minRequiredRadius = 15000;
+  if ((durationVal === '90' || durationVal === '120') && spotSearchRadiusM < 20000) minRequiredRadius = 20000;
+
+  if (minRequiredRadius > 0) {
+    spotSearchRadiusM = minRequiredRadius;
+    const radSel = document.getElementById('spotRadiusSelect');
+    if (radSel) radSel.value = String(minRequiredRadius);
+    showToast(`🛣️ 목표 시간(${durationVal}분)에 맞춰 탐색 반경을 ${minRequiredRadius / 1000}km로 자동 확장합니다!`);
+    await fetchNearbySpotsForOrigin(false);
+  }
+
+  if (!activeNearbySpots || activeNearbySpots.length === 0) {
+    showToast('주변 명소를 아직 불러오는 중입니다. 잠시 후 다시 눌러주세요!');
+    return;
+  }
+
+  const presets = {
+    any: { count: 3, minKm: 1.5, maxKm: spotSearchRadiusM / 1000, minGap: 1.2, label: '자유 시간' },
+    '30': { count: 2, minKm: 1.0, maxKm: 7.0, minGap: 1.0, label: '약 30분' },
+    '60': { count: 3, minKm: 3.0, maxKm: 13.5, minGap: 1.8, label: '약 1시간' },
+    '90': { count: 4, minKm: 5.0, maxKm: 18.0, minGap: 2.2, label: '약 1시간 30분' },
+    '120': { count: 5, minKm: 6.0, maxKm: 20.5, minGap: 2.5, label: '약 2시간' }
+  };
+  const cfg = presets[durationVal] || presets.any;
+
+  const bandSpots = activeNearbySpots.filter(s => s.distKm >= cfg.minKm && s.distKm <= cfg.maxKm);
+  const pool = bandSpots.length >= cfg.count ? bandSpots : activeNearbySpots;
+
+  const picked = [];
+  const shuffled = [...pool].sort(() => Math.random() - 0.5);
+  for (const spot of shuffled) {
+    if (picked.length >= cfg.count) break;
+    const tooClose = picked.some(p => haversineKm(p.lat, p.lng, spot.lat, spot.lng) < cfg.minGap);
+    if (!tooClose) picked.push(spot);
+  }
+  // 간격 조건 때문에 덜 채워졌으면 남은 풀에서 보충
+  if (picked.length < Math.min(cfg.count, pool.length)) {
+    for (const spot of shuffled) {
+      if (picked.length >= cfg.count) break;
+      if (!picked.some(p => p.name === spot.name)) picked.push(spot);
+    }
+  }
+  if (picked.length === 0) picked.push(activeNearbySpots[0]);
+
+  // 출발 원점 기준 방위각(angle) 순 정렬 → 꼬이지 않는 깔끔한 순환 루프!
+  picked.sort((a, b) => {
+    const angA = Math.atan2(a.lat - originPoint.lat, a.lng - originPoint.lng);
+    const angB = Math.atan2(b.lat - originPoint.lat, b.lng - originPoint.lng);
+    return angA - angB;
+  });
+
+  isBlankCustomMode = true;
+  activeWaypoints = picked.map(s => ({
+    name: s.name,
+    lat: s.lat,
+    lng: s.lng,
+    desc: `${s.desc} (원점에서 ${s.distKm}km)`
+  }));
+  isRouteModified = true;
+  currentOsrmStats = null;
+  refreshAllViews();
+  showToast(`✨ [${originPoint.name}] 목표 ${cfg.label} • 경유지 ${picked.length}곳 순환 루프를 생성했습니다!`);
+}
+
 // 주변 명소 패널
 function setSpotCategory(cat) {
   currentSpotCategory = cat;
@@ -791,15 +1575,21 @@ function setSpotCategory(cat) {
 function renderNearbySpots() {
   const grid = document.getElementById('nearbySpotGrid');
   const filtered = currentSpotCategory === 'all'
-    ? NEARBY_SPOTS
-    : NEARBY_SPOTS.filter(s => s.cat === currentSpotCategory);
+    ? activeNearbySpots
+    : activeNearbySpots.filter(s => s.cat === currentSpotCategory);
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:18px;font-size:12px;color:#64748b;">이 카테고리의 주변 명소가 없습니다. 다른 카테고리를 선택해 보세요.</div>`;
+    return;
+  }
 
   grid.innerHTML = filtered.map(spot => {
     const isAdded = activeWaypoints.some(w => w.name === spot.name);
+    const distBadge = spot.distKm != null ? `<em class="spot-dist-tag">${spot.distKm}km</em>` : '';
     return `
       <div class="spot-item-card ${isAdded ? 'added' : ''}">
         <div class="spot-info">
-          <strong>${escapeHtml(spot.name)}</strong>
+          <strong>${escapeHtml(spot.name)} ${distBadge}</strong>
           <span>${escapeHtml(spot.desc)}</span>
         </div>
         <button
@@ -812,44 +1602,300 @@ function renderNearbySpots() {
   }).join('');
 }
 
-// 출발 원점 & 실제 GPS (변경 시 하단 반경 피드 거리도 자동 재계산!)
+// 출발 원점 & 실제 GPS + 직접 위치 검색 (OpenStreetMap Nominatim, 무료/키 불필요)
+function showLocationPermissionBanner(isDenied) {
+  const banner = document.getElementById('locationPermissionBanner');
+  const titleEl = document.getElementById('locationBannerTitle');
+  const descEl = document.getElementById('locationBannerDesc');
+  if (!banner) return;
+
+  if (isDenied) {
+    titleEl.textContent = '⚠️ 위치 권한이 거부되어 기본 위치(목포대학교 정문)로 표시 중입니다.';
+    descEl.textContent =
+      '브라우저 주소창 왼쪽 자물쇠/설정 아이콘에서 위치 권한을 [허용]으로 바꾼 뒤 다시 요청하거나, 아래에서 출발 위치를 직접 검색해 주세요.';
+  } else {
+    titleEl.textContent = '⚠️ 현재 위치(GPS)를 자동으로 확인할 수 없어 기본 위치로 표시 중입니다.';
+    descEl.textContent =
+      '위치 다시 요청 버튼을 누르거나, 원하는 출발 위치(예: 강남역, 해운대)를 직접 검색해서 이용해 주세요.';
+  }
+  banner.style.display = 'flex';
+}
+
+function hideLocationPermissionBanner() {
+  const banner = document.getElementById('locationPermissionBanner');
+  if (banner) banner.style.display = 'none';
+}
+
+function focusOriginSearch() {
+  const input = document.getElementById('originSearchInput');
+  if (!input) return;
+  input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  setTimeout(() => input.focus(), 300);
+}
+
+async function reverseGeocodeKoreanLabel(lat, lng) {
+  // 1순위: 카카오 Geocoder (국내 정확한 시/군/구 + 동/읍/면)
+  const kakaoSvc = await ensureKakaoServices();
+  if (kakaoSvc) {
+    const label = await new Promise((resolve) => {
+      kakaoSvc.geocoder.coord2RegionCode(lng, lat, (result, status) => {
+        if (status === window.kakao.maps.services.Status.OK && result.length > 0) {
+          const r = result.find(x => x.region_type === 'H') || result[0];
+          const text = [r.region_2depth_name, r.region_3depth_name].filter(Boolean).join(' ');
+          resolve(text ? `${text} (내 위치)` : null);
+        } else {
+          resolve(null);
+        }
+      });
+    });
+    if (label) return label;
+  }
+
+  // 2순위 폴백: Nominatim
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=14&accept-language=ko`;
+    const res = await fetch(url);
+    if (!res.ok) return '내 현재 위치 (GPS)';
+    const data = await res.json();
+    const a = data.address || {};
+    const parts = [
+      a.city || a.county || a.province || '',
+      a.borough || a.suburb || a.town || a.village || a.neighbourhood || ''
+    ].filter(Boolean);
+    return parts.length > 0 ? `${parts.join(' ')} (내 위치)` : '내 현재 위치 (GPS)';
+  } catch {
+    return '내 현재 위치 (GPS)';
+  }
+}
+
 function updateOriginFromPreset() {
   const val = document.getElementById('startPointSelect').value;
   const [lat, lng, name] = val.split(',');
   originPoint = { lat: parseFloat(lat), lng: parseFloat(lng), name };
+  hideLocationPermissionBanner();
+  currentOsrmStats = null;
+  fetchWeatherForOrigin();
+  fetchNearbySpotsForOrigin(true);
   refreshAllViews();
-  showToast(`기준 위치가 [${name}]으로 변경되었습니다. 아래 반경 피드도 갱신됩니다.`);
+  showToast(`기준 위치가 [${name}]으로 변경되었습니다. 날씨·주변 명소·경로를 갱신합니다.`);
 }
 
 function useRealGPSLocation() {
+  requestGPSLocation({ isAutoOnLoad: false });
+}
+
+function requestGPSLocation({ isAutoOnLoad = false } = {}) {
   if (!navigator.geolocation) {
-    showToast('이 브라우저에서는 위치 정보(GPS)를 지원하지 않습니다.');
+    showLocationPermissionBanner(false);
+    if (!isAutoOnLoad) showToast('이 브라우저에서는 위치 정보(GPS)를 지원하지 않습니다.');
     return;
   }
 
   const btn = document.getElementById('gpsBtn');
-  btn.textContent = '찾는 중...';
-  btn.disabled = true;
+  if (btn && !isAutoOnLoad) {
+    btn.textContent = '찾는 중...';
+    btn.disabled = true;
+  }
 
   navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      originPoint = {
-        lat: parseFloat(pos.coords.latitude.toFixed(5)),
-        lng: parseFloat(pos.coords.longitude.toFixed(5)),
-        name: '내 현재 위치 (GPS)'
-      };
-      btn.textContent = '🎯 내 위치';
-      btn.disabled = false;
+    async (pos) => {
+      const lat = parseFloat(pos.coords.latitude.toFixed(5));
+      const lng = parseFloat(pos.coords.longitude.toFixed(5));
+      const label = await reverseGeocodeKoreanLabel(lat, lng);
+
+      originPoint = { lat, lng, name: label };
+      hideLocationPermissionBanner();
+      if (btn) {
+        btn.textContent = '🎯 내 위치';
+        btn.disabled = false;
+      }
+      currentOsrmStats = null;
+      fetchWeatherForOrigin();
+      fetchNearbySpotsForOrigin(true);
       refreshAllViews();
-      showToast('📍 실제 GPS 위치가 출발지 및 반경 필터 기준으로 설정되었습니다!');
+      showToast(`📍 [${label}] 기준으로 날씨와 주변 코스를 불러옵니다!`);
     },
-    () => {
-      btn.textContent = '🎯 내 위치';
-      btn.disabled = false;
-      showToast('위치 권한이 거부되었거나 가져올 수 없어 기본 출발지를 유지합니다.');
+    (err) => {
+      if (btn) {
+        btn.textContent = '🎯 내 위치';
+        btn.disabled = false;
+      }
+      const isDenied = err && err.code === 1;
+      showLocationPermissionBanner(isDenied);
+      if (!isAutoOnLoad) {
+        showToast(
+          isDenied
+            ? '위치 권한이 차단되어 있습니다. 상단 입력창에서 출발 위치를 바로 검색해 주세요.'
+            : '현재 위치를 가져오지 못했습니다. 상단 입력창에서 출발 위치를 검색해 주세요.'
+        );
+      }
     },
-    { enableHighAccuracy: true, timeout: 6000 }
+    { enableHighAccuracy: true, timeout: 7000 }
   );
+}
+
+let lastSearchedOrigins = [];
+
+function searchBannerAddress() {
+  searchAddressInto('bannerSearchInput', 'bannerSearchBtn', 'bannerSearchResults');
+}
+
+function searchOriginAddress() {
+  searchAddressInto('originSearchInput', 'originSearchBtn', 'originSearchResults');
+}
+
+async function searchAddressInto(inputId, btnId, listId) {
+  const input = document.getElementById(inputId);
+  const btn = document.getElementById(btnId);
+  const listEl = document.getElementById(listId);
+  const query = (input?.value || '').trim();
+  if (!query) {
+    showToast('검색할 지역명이나 장소명을 입력해 주세요! (예: 강남역, 해운대)');
+    return;
+  }
+
+  const origBtnText = btn.textContent;
+  btn.textContent = '검색중';
+  btn.disabled = true;
+  listEl.style.display = 'block';
+  listEl.innerHTML = `<li style="cursor:default;color:#94a3b8;">🔍 "${escapeHtml(query)}" 위치를 찾는 중...</li>`;
+
+  try {
+    // 1순위: 카카오 Places 키워드 검색 (국내 장소명·역명·학교명 초고속 정확 검색)
+    const kakaoSvc = await ensureKakaoServices();
+    if (kakaoSvc) {
+      const kakaoItems = await kakaoKeywordSearch(kakaoSvc.places, query, { size: 5 });
+      if (kakaoItems.length > 0) {
+        lastSearchedOrigins = kakaoItems.map(it => ({
+          name: it.place_name,
+          fullAddress: it.road_address_name || it.address_name || it.place_name,
+          lat: parseFloat(Number(it.y).toFixed(5)),
+          lng: parseFloat(Number(it.x).toFixed(5))
+        }));
+        listEl.innerHTML = lastSearchedOrigins
+          .map((item, idx) => `
+            <li onclick="selectSearchedOrigin(${idx})">
+              <strong>📍 ${escapeHtml(item.name)}</strong>
+              <span>${escapeHtml(item.fullAddress)}</span>
+            </li>
+          `)
+          .join('');
+        return;
+      }
+    }
+
+    // 2순위 폴백: Nominatim 검색
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=kr&limit=5&accept-language=ko`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('search failed');
+    const items = await res.json();
+
+    if (!Array.isArray(items) || items.length === 0) {
+      listEl.innerHTML = `<li style="cursor:default;color:#94a3b8;">검색 결과가 없습니다. 시/구/동 또는 역 이름으로 다시 검색해 보세요.</li>`;
+      return;
+    }
+
+    lastSearchedOrigins = items.map(it => {
+      const shortName = (it.name || it.display_name.split(',')[0] || query).trim();
+      return {
+        name: shortName,
+        fullAddress: it.display_name,
+        lat: parseFloat(Number(it.lat).toFixed(5)),
+        lng: parseFloat(Number(it.lon).toFixed(5))
+      };
+    });
+
+    listEl.innerHTML = lastSearchedOrigins
+      .map((item, idx) => `
+        <li onclick="selectSearchedOrigin(${idx})">
+          <strong>📍 ${escapeHtml(item.name)}</strong>
+          <span>${escapeHtml(item.fullAddress)}</span>
+        </li>
+      `)
+      .join('');
+  } catch {
+    listEl.innerHTML = `<li style="cursor:default;color:#fda4af;">위치 검색 서버 응답이 지연되었습니다. 잠시 후 다시 시도해 주세요.</li>`;
+  } finally {
+    btn.textContent = origBtnText;
+    btn.disabled = false;
+  }
+}
+
+const RECENT_ORIGINS_KEY = 'drivewave_recent_origins_v1';
+
+function loadRecentOrigins() {
+  try {
+    const raw = localStorage.getItem(RECENT_ORIGINS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) return parsed;
+  } catch { /* ignore */ }
+  return [];
+}
+
+function saveRecentOrigin(point) {
+  if (!point || !point.name) return;
+  const list = loadRecentOrigins().filter(p => p.name !== point.name);
+  list.unshift({ name: point.name, lat: point.lat, lng: point.lng });
+  try {
+    localStorage.setItem(RECENT_ORIGINS_KEY, JSON.stringify(list.slice(0, 5)));
+  } catch { /* ignore */ }
+  renderRecentOrigins();
+}
+
+function renderRecentOrigins() {
+  const row = document.getElementById('recentOriginsRow');
+  if (!row) return;
+  const list = loadRecentOrigins();
+  if (list.length === 0) {
+    row.innerHTML = `<span class="recent-label">💡 지역명·역명·학교명으로 어디든 검색해 보세요</span>`;
+    return;
+  }
+  row.innerHTML =
+    `<span class="recent-label">최근 검색:</span>` +
+    list
+      .map(
+        (p, idx) =>
+          `<button type="button" class="recent-chip" onclick="applyRecentOrigin(${idx})">${escapeHtml(p.name)}</button>`
+      )
+      .join('');
+}
+
+function applyRecentOrigin(index) {
+  const list = loadRecentOrigins();
+  const chosen = list[index];
+  if (!chosen) return;
+
+  originPoint = { lat: chosen.lat, lng: chosen.lng, name: chosen.name };
+  hideLocationPermissionBanner();
+  currentOsrmStats = null;
+  fetchWeatherForOrigin();
+  fetchNearbySpotsForOrigin(true);
+  refreshAllViews();
+  showToast(`📍 [${chosen.name}] 기준으로 주변 코스와 날씨를 갱신합니다!`);
+}
+
+function selectSearchedOrigin(index) {
+  const chosen = lastSearchedOrigins[index];
+  if (!chosen) return;
+
+  originPoint = {
+    lat: chosen.lat,
+    lng: chosen.lng,
+    name: chosen.name
+  };
+  saveRecentOrigin(originPoint);
+
+  const r1 = document.getElementById('originSearchResults');
+  const r2 = document.getElementById('bannerSearchResults');
+  if (r1) r1.style.display = 'none';
+  if (r2) r2.style.display = 'none';
+  hideLocationPermissionBanner();
+
+  currentOsrmStats = null;
+  fetchWeatherForOrigin();
+  fetchNearbySpotsForOrigin(true);
+  refreshAllViews();
+  showToast(`📍 [${chosen.name}] 주변 날씨·명소·추천 코스 TOP 4를 불러오고 있습니다!`);
 }
 
 // ============================================================================
@@ -895,7 +1941,7 @@ function renderLeafletRoute() {
   routeLayerGroup.clearLayers();
   spotLayerGroup.clearLayers();
 
-  NEARBY_SPOTS.forEach(spot => {
+  activeNearbySpots.slice(0, 28).forEach(spot => {
     if (activeWaypoints.some(w => w.name === spot.name)) return;
     const spotIcon = L.divIcon({
       className: '',
@@ -904,9 +1950,10 @@ function renderLeafletRoute() {
       iconAnchor: [10, 10]
     });
 
+    const distLabel = spot.distKm != null ? ` (${spot.distKm}km)` : '';
     L.marker([spot.lat, spot.lng], { icon: spotIcon })
       .bindPopup(
-        `<strong>📍 ${escapeHtml(spot.name)}</strong><br/>` +
+        `<strong>📍 ${escapeHtml(spot.name)}${distLabel}</strong><br/>` +
         `<span style="font-size:11px;color:#94a3b8;">${escapeHtml(spot.desc)}</span><br/>` +
         `<button type="button" class="popup-add-btn" onclick="addSpotToRoute('${spot.id}')">+ 현재 경로에 추가</button>`
       )
@@ -914,14 +1961,24 @@ function renderLeafletRoute() {
   });
 
   if (activeWaypoints.length > 0) {
-    const latlngs = [
+    const fallbackLatLngs = [
       [originPoint.lat, originPoint.lng],
       ...activeWaypoints.map(w => [w.lat, w.lng]),
       [originPoint.lat, originPoint.lng]
     ];
 
-    L.polyline(latlngs, { color: '#0284c7', weight: 9, opacity: 0.35, lineJoin: 'round' }).addTo(routeLayerGroup);
-    L.polyline(latlngs, { color: '#38bdf8', weight: 3.5, opacity: 0.95, dashArray: '8, 8', lineJoin: 'round' }).addTo(routeLayerGroup);
+    // 우선 직선 미리보기를 그리고, 바로 OSRM 실제 도로 경로로 교체
+    const previewLine = L.polyline(fallbackLatLngs, {
+      color: '#38bdf8',
+      weight: 3,
+      opacity: 0.55,
+      dashArray: '6, 8',
+      lineJoin: 'round'
+    }).addTo(routeLayerGroup);
+
+    fetchAndDrawOsrmRoadRoute(fallbackLatLngs, previewLine);
+  } else {
+    currentOsrmStats = null;
   }
 
   const originIcon = L.divIcon({
@@ -943,17 +2000,54 @@ function renderLeafletRoute() {
       iconAnchor: [13, 13]
     });
 
-    const kakaoUrl = `https://map.kakao.com/link/to/${encodeURIComponent(wp.name)},${wp.lat},${wp.lng}`;
+    const kakaoUrl = buildKakaoCarUrl(originPoint, wp);
     L.marker([wp.lat, wp.lng], { icon: wpIcon })
       .bindPopup(
         `<strong>[경유 ${idx + 1}] ${escapeHtml(wp.name)}</strong><br/>` +
         `<span style="font-size:11px;color:#94a3b8;">${escapeHtml(wp.desc || '')}</span><br/>` +
-        `<a href="${kakaoUrl}" target="_blank" style="color:#38bdf8;font-weight:700;font-size:11px;">카카오맵 길찾기 ↗</a>`
+        `<a href="${kakaoUrl}" target="_blank" style="color:#38bdf8;font-weight:700;font-size:11px;">카카오맵 자동차 길찾기 ↗</a>`
       )
       .addTo(routeLayerGroup);
   });
 
   fitMapToCurrentRoute();
+}
+
+// OSRM 실제 자동차 도로 경로선 + 실제 주행 거리/소요시간 계산 (무료, 키 불필요)
+async function fetchAndDrawOsrmRoadRoute(latlngs, previewLine) {
+  const reqId = ++osrmRequestSeq;
+  const coordStr = latlngs.map(([lat, lng]) => `${lng},${lat}`).join(';');
+  const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`;
+
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (reqId !== osrmRequestSeq || !data.routes || !data.routes[0]) return;
+
+    const route = data.routes[0];
+    const roadCoords = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+
+    if (routeLayerGroup && previewLine) {
+      routeLayerGroup.removeLayer(previewLine);
+    }
+    if (routeLayerGroup) {
+      L.polyline(roadCoords, { color: '#0284c7', weight: 8, opacity: 0.35, lineJoin: 'round' }).addTo(routeLayerGroup);
+      L.polyline(roadCoords, { color: '#38bdf8', weight: 4, opacity: 0.95, lineJoin: 'round' }).addTo(routeLayerGroup);
+    }
+
+    currentOsrmStats = {
+      distanceKm: Math.max(1, Math.round(route.distance / 1000)),
+      durationMin: Math.max(5, Math.round(route.duration / 60))
+    };
+
+    const metaEl = document.getElementById('currentCourseMeta');
+    if (metaEl && activeWaypoints.length > 0) {
+      metaEl.textContent = `실제 도로 ${currentOsrmStats.durationMin}분 • ${currentOsrmStats.distanceKm}km`;
+    }
+  } catch {
+    // OSRM 일시 오류 시 직선 미리보기 + 추정치 유지
+  }
 }
 
 function fitMapToCurrentRoute() {

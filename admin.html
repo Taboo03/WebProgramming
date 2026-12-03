@@ -7,24 +7,37 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Pretendard", sans-serif; }
     body { background: #090f1d; color: #f8fafc; padding: 28px 20px; line-height: 1.5; }
-    .wrap { max-width: 960px; margin: 0 auto; }
+    .wrap { max-width: 980px; margin: 0 auto; }
     header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 12px; }
     h1 { font-size: 20px; font-weight: 800; }
     a.back { color: #38bdf8; text-decoration: none; font-size: 13px; font-weight: 700; }
     .card { background: #111a2e; border: 1px solid #1f2d47; border-radius: 14px; padding: 20px; margin-bottom: 18px; }
     .login-row { display: flex; gap: 8px; margin-top: 10px; }
     input { flex: 1; background: #0b1222; border: 1px solid #304366; color: #fff; padding: 10px 12px; border-radius: 8px; font-size: 13px; outline: none; }
-    button { background: #2563eb; color: #fff; border: none; padding: 9px 16px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; }
+    button { background: #2563eb; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .btn-group { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+    button.warn { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45); padding: 5px 10px; font-size: 12px; }
+    button.warn:hover { background: #f59e0b; color: #090f1d; }
+    button.restore { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); padding: 5px 10px; font-size: 12px; }
+    button.restore:hover { background: #10b981; color: #052e22; }
     button.danger { background: rgba(244, 63, 94, 0.16); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.45); padding: 5px 10px; font-size: 12px; }
     button.danger:hover { background: #f43f5e; color: #fff; }
-    .post-item { background: #0b1222; border: 1px solid #1f2d47; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+    .dash-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+    .filter-tabs { display: flex; gap: 6px; }
+    .tab-btn { background: #17233b; color: #cbd5e1; border: 1px solid #304366; padding: 5px 12px; border-radius: 16px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .tab-btn.active { background: #38bdf8; border-color: #38bdf8; color: #090f1d; }
+    .post-item { background: #0b1222; border: 1px solid #1f2d47; border-radius: 10px; padding: 14px; margin-bottom: 12px; transition: opacity 0.18s; }
+    .post-item.is-hidden { border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.05); }
     .post-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+    .hidden-badge { display: inline-block; font-size: 11px; font-weight: 800; color: #fbbf24; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.4); padding: 1px 7px; border-radius: 6px; margin-right: 6px; }
     .meta { font-size: 12px; color: #94a3b8; }
     .body { font-size: 13px; color: #e2e8f0; margin: 6px 0 10px; }
-    .comments { border-top: 1px solid #1f2d47; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-    .comment-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #cbd5e1; gap: 10px; }
+    .post-item.is-hidden .body { color: #94a3b8; }
+    .comments { border-top: 1px solid #1f2d47; padding-top: 8px; display: flex; flex-direction: column; gap: 7px; }
+    .comment-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #cbd5e1; gap: 10px; padding: 4px 6px; border-radius: 6px; }
+    .comment-row.is-hidden { background: rgba(245, 158, 11, 0.08); color: #94a3b8; }
     .hint { font-size: 12px; color: #94a3b8; margin-top: 8px; }
-    .msg { font-size: 12px; color: #38bdf8; margin-top: 8px; font-weight: 700; }
+    .msg { font-size: 12px; color: #fb7185; margin-top: 8px; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -36,18 +49,28 @@
 
     <div class="card" id="loginCard">
       <h3>관리자 인증</h3>
-      <p class="hint">부적절한 피드 글·댓글을 삭제하려면 관리자 비밀번호를 입력하세요. (기본값: <code>drivewave-admin</code>)</p>
+      <p class="hint">부적절한 피드 글·댓글을 비공개 처리하거나 삭제하려면 관리자 비밀번호를 입력하세요.</p>
       <div class="login-row">
-        <input type="password" id="adminKeyInput" placeholder="관리자 비밀번호 입력" />
+        <input type="password" id="adminKeyInput" placeholder="관리자 비밀번호 입력" onkeydown="if(event.key==='Enter') verifyAdmin()" />
         <button type="button" onclick="verifyAdmin()">인증하기</button>
       </div>
       <div class="msg" id="loginMsg"></div>
     </div>
 
     <div class="card" id="dashboardCard" style="display: none;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3>유저 공유 경로 &amp; 댓글 관리 (<span id="postCount">0</span>건)</h3>
-        <button type="button" onclick="loadPosts()">새로고침</button>
+      <div class="dash-top">
+        <div>
+          <h3>유저 공유 경로 &amp; 댓글 관리</h3>
+          <span class="meta" id="summaryStats">전체 0건 • 비공개 0건</span>
+        </div>
+        <div class="btn-group">
+          <div class="filter-tabs" id="adminFilterTabs">
+            <button type="button" class="tab-btn active" data-mode="all" onclick="setAdminFilter('all')">전체</button>
+            <button type="button" class="tab-btn" data-mode="visible" onclick="setAdminFilter('visible')">공개</button>
+            <button type="button" class="tab-btn" data-mode="hidden" onclick="setAdminFilter('hidden')">비공개</button>
+          </div>
+          <button type="button" onclick="loadPosts()">새로고침</button>
+        </div>
       </div>
       <div id="adminPostList"></div>
     </div>
@@ -55,56 +78,99 @@
 
   <script>
     let adminKey = '';
+    let allPosts = [];
+    let filterMode = 'all';
 
     async function verifyAdmin() {
       const key = document.getElementById('adminKeyInput').value.trim();
       const msg = document.getElementById('loginMsg');
+      msg.textContent = '';
       if (!key) return;
 
-      const res = await fetch('/api/admin/verify', {
-        method: 'POST',
-        headers: { 'X-Admin-Key': key }
-      });
-
-      if (!res.ok) {
-        msg.textContent = '❌ 관리자 비밀번호가 일치하지 않습니다.';
-        return;
+      try {
+        const res = await fetch('/api/admin/verify', {
+          method: 'POST',
+          headers: { 'X-Admin-Key': key }
+        });
+        if (!res.ok) {
+          msg.textContent = '❌ 관리자 비밀번호가 일치하지 않습니다.';
+          return;
+        }
+        adminKey = key;
+        document.getElementById('loginCard').style.display = 'none';
+        document.getElementById('dashboardCard').style.display = 'block';
+        loadPosts();
+      } catch {
+        msg.textContent = '❌ 비밀번호는 영문·숫자·기호만 사용할 수 있습니다.';
       }
+    }
 
-      adminKey = key;
-      document.getElementById('loginCard').style.display = 'none';
-      document.getElementById('dashboardCard').style.display = 'block';
-      loadPosts();
+    function setAdminFilter(mode) {
+      filterMode = mode;
+      document.querySelectorAll('#adminFilterTabs .tab-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.mode === mode);
+      });
+      renderPosts();
     }
 
     async function loadPosts() {
-      const res = await fetch('/api/bootstrap');
+      const res = await fetch('/api/admin/posts', {
+        headers: { 'X-Admin-Key': adminKey }
+      });
+      if (!res.ok) return;
       const data = await res.json();
-      const posts = data.feedPosts || [];
-      document.getElementById('postCount').textContent = posts.length;
+      allPosts = data.feedPosts || [];
+      renderPosts();
+    }
+
+    function renderPosts() {
+      const hiddenCount = allPosts.filter(p => p.isHidden).length;
+      document.getElementById('summaryStats').textContent = `전체 ${allPosts.length}건 • 비공개 ${hiddenCount}건`;
+
+      const filtered = allPosts.filter(p => {
+        if (filterMode === 'visible') return !p.isHidden;
+        if (filterMode === 'hidden') return p.isHidden;
+        return true;
+      });
 
       const box = document.getElementById('adminPostList');
-      if (posts.length === 0) {
-        box.innerHTML = '<p class="hint">등록된 유저 피드 글이 없습니다.</p>';
+      if (filtered.length === 0) {
+        box.innerHTML = '<p class="hint">표시할 게시글이 없습니다.</p>';
         return;
       }
 
-      box.innerHTML = posts.map(p => `
-        <div class="post-item">
+      box.innerHTML = filtered.map(p => `
+        <div class="post-item ${p.isHidden ? 'is-hidden' : ''}">
           <div class="post-top">
             <div>
+              ${p.isHidden ? '<span class="hidden-badge">🙈 비공개됨</span>' : ''}
               <strong>${esc(p.title)}</strong>
               <span class="meta"> • 👤 ${esc(p.author)} • ${esc(p.conditionTag)} • ❤️ ${p.likes} • ${esc(p.createdAtLabel)}</span>
             </div>
-            <button type="button" class="danger" onclick="deletePost('${p.id}')">글 삭제</button>
+            <div class="btn-group">
+              ${p.isHidden
+                ? `<button type="button" class="restore" onclick="togglePostHidden('${p.id}', false)">공개 복구</button>`
+                : `<button type="button" class="warn" onclick="togglePostHidden('${p.id}', true)">비공개</button>`
+              }
+              <button type="button" class="danger" onclick="deletePost('${p.id}')">완전 삭제</button>
+            </div>
           </div>
           <p class="body">${esc(p.review)}</p>
           ${p.comments && p.comments.length ? `
             <div class="comments">
               ${p.comments.map(c => `
-                <div class="comment-row">
-                  <span>💬 <strong>${esc(c.author)}</strong>: ${esc(c.text)}</span>
-                  <button type="button" class="danger" onclick="deleteComment('${c.id}')">댓글 삭제</button>
+                <div class="comment-row ${c.isHidden ? 'is-hidden' : ''}">
+                  <span>
+                    ${c.isHidden ? '<span class="hidden-badge">🙈 비공개</span>' : ''}
+                    💬 <strong>${esc(c.author)}</strong>: ${esc(c.text)}
+                  </span>
+                  <div class="btn-group">
+                    ${c.isHidden
+                      ? `<button type="button" class="restore" onclick="toggleCommentHidden('${c.id}', false)">복구</button>`
+                      : `<button type="button" class="warn" onclick="toggleCommentHidden('${c.id}', true)">비공개</button>`
+                    }
+                    <button type="button" class="danger" onclick="deleteComment('${c.id}')">삭제</button>
+                  </div>
                 </div>
               `).join('')}
             </div>
@@ -113,8 +179,26 @@
       `).join('');
     }
 
+    async function togglePostHidden(postId, hidden) {
+      const res = await fetch(`/api/admin/feed/${encodeURIComponent(postId)}/visibility`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Key': adminKey },
+        body: JSON.stringify({ hidden })
+      });
+      if (res.ok) loadPosts();
+    }
+
+    async function toggleCommentHidden(commentId, hidden) {
+      const res = await fetch(`/api/admin/comments/${encodeURIComponent(commentId)}/visibility`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Key': adminKey },
+        body: JSON.stringify({ hidden })
+      });
+      if (res.ok) loadPosts();
+    }
+
     async function deletePost(postId) {
-      if (!confirm('이 게시글과 달린 댓글을 모두 삭제할까요?')) return;
+      if (!confirm('이 게시글과 달린 댓글을 완전히 삭제할까요? (복구 불가)')) return;
       const res = await fetch(`/api/feed/${encodeURIComponent(postId)}`, {
         method: 'DELETE',
         headers: { 'X-Admin-Key': adminKey }
@@ -123,7 +207,7 @@
     }
 
     async function deleteComment(commentId) {
-      if (!confirm('이 댓글을 삭제할까요?')) return;
+      if (!confirm('이 댓글을 완전히 삭제할까요?')) return;
       const res = await fetch(`/api/admin/comments/${encodeURIComponent(commentId)}`, {
         method: 'DELETE',
         headers: { 'X-Admin-Key': adminKey }

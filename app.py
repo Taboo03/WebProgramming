@@ -1,7 +1,7 @@
 """
 DriveWave LOOP - Flask + SQLite3 백엔드 서버
-실행: python3 app.py  →  http://127.0.0.1:5000
-관리자 페이지: http://127.0.0.1:5000/admin (기본 비밀번호: 환경변수 ADMIN_KEY 또는 'drivewave-admin')
+실행: python3 app.py  →  http://127.0.0.1:5055
+관리자 페이지: http://127.0.0.1:5055/admin (기본 비밀번호: 환경변수 ADMIN_KEY 또는 'drivewave-admin')
 """
 
 import os
@@ -148,13 +148,44 @@ def api_delete_feed(post_id: str):
 
 
 # ---------------------------------------------------------------------------
-# 관리자 전용 API (부적절한 글/댓글 관리)
+# 관리자 전용 API (부적절한 글/댓글 비공개 및 삭제 관리)
 # ---------------------------------------------------------------------------
 @app.post("/api/admin/verify")
 def api_admin_verify():
     if not is_valid_admin(request):
         return jsonify({"ok": False, "error": "관리자 비밀번호가 틀렸습니다."}), 403
     return jsonify({"ok": True})
+
+
+@app.get("/api/admin/posts")
+def api_admin_posts():
+    if not is_valid_admin(request):
+        return jsonify({"error": "관리자 권한이 필요합니다."}), 403
+    return jsonify({"feedPosts": db.fetch_all_feed_posts(include_hidden=True)})
+
+
+@app.patch("/api/admin/feed/<post_id>/visibility")
+def api_admin_toggle_post_visibility(post_id: str):
+    if not is_valid_admin(request):
+        return jsonify({"error": "관리자 권한이 필요합니다."}), 403
+    data = request.get_json(silent=True) or {}
+    hidden = bool(data.get("hidden", True))
+    ok = db.set_feed_post_hidden(post_id, hidden)
+    if not ok:
+        return jsonify({"error": "게시글을 찾을 수 없습니다."}), 404
+    return jsonify({"id": post_id, "isHidden": hidden})
+
+
+@app.patch("/api/admin/comments/<comment_id>/visibility")
+def api_admin_toggle_comment_visibility(comment_id: str):
+    if not is_valid_admin(request):
+        return jsonify({"error": "관리자 권한이 필요합니다."}), 403
+    data = request.get_json(silent=True) or {}
+    hidden = bool(data.get("hidden", True))
+    ok = db.set_comment_hidden(comment_id, hidden)
+    if not ok:
+        return jsonify({"error": "댓글을 찾을 수 없습니다."}), 404
+    return jsonify({"id": comment_id, "isHidden": hidden})
 
 
 @app.delete("/api/admin/comments/<comment_id>")
@@ -168,5 +199,5 @@ def api_admin_delete_comment(comment_id: str):
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "5000"))
+    port = int(os.environ.get("PORT", "5055"))
     app.run(host="127.0.0.1", port=port, debug=True)

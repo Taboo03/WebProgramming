@@ -79,7 +79,8 @@ def init_db() -> None:
                 likes INTEGER NOT NULL DEFAULT 1,
                 review TEXT NOT NULL,
                 waypoints_json TEXT NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                is_hidden INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS feed_comments (
@@ -88,10 +89,15 @@ def init_db() -> None:
                 author TEXT NOT NULL,
                 text TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
+                is_hidden INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (post_id) REFERENCES feed_posts(id) ON DELETE CASCADE
             );
             """
         )
+
+        # 기존 DB 자동 마이그레이션 (is_hidden 컬럼이 없으면 안전하게 추가)
+        _ensure_column(conn, "feed_posts", "is_hidden", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "feed_comments", "is_hidden", "INTEGER NOT NULL DEFAULT 0")
 
         # 최초 1회 시드 데이터 삽입
         count_official = conn.execute("SELECT COUNT(*) FROM official_courses").fetchone()[0]
@@ -101,6 +107,12 @@ def init_db() -> None:
         count_feed = conn.execute("SELECT COUNT(*) FROM feed_posts").fetchone()[0]
         if count_feed == 0:
             _seed_feed_posts(conn)
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def _seed_official_courses(conn: sqlite3.Connection) -> None:
@@ -377,10 +389,14 @@ def fetch_all_official_courses() -> List[Dict[str, Any]]:
     ]
 
 
-def fetch_all_feed_posts() -> List[Dict[str, Any]]:
+def fetch_all_feed_posts(include_hidden: bool = False) -> List[Dict[str, Any]]:
     with get_conn() as conn:
-        posts = conn.execute("SELECT * FROM feed_posts ORDER BY created_at DESC").fetchall()
-        comments = conn.execute("SELECT * FROM feed_comments ORDER BY created_at ASC").fetchall()
+        if include_hidden:
+            posts = conn.execute("SELECT * FROM feed_posts ORDER BY created_at DESC").fetchall()
+            comments = conn.execute("SELECT * FROM feed_comments ORDER BY created_at ASC").fetchall()
+        else:
+            posts = conn.execute("SELECT * FROM feed_posts WHERE is_hidden = 0 ORDER BY created_at DESC").fetchall()
+            comments = conn.execute("SELECT * FROM feed_comments WHERE is_hidden = 0 ORDER BY created_at ASC").fetchall()
 
     comments_by_post: Dict[str, List[Dict[str, Any]]] = {}
     for c in comments:
@@ -390,6 +406,7 @@ def fetch_all_feed_posts() -> List[Dict[str, Any]]:
                 "postId": c["post_id"],
                 "author": c["author"],
                 "text": c["text"],
+                "isHidden": bool(c["is_hidden"]),
                 "createdAt": c["created_at"],
                 "createdAtLabel": format_relative_time(c["created_at"]),
             }
@@ -400,6 +417,7 @@ def fetch_all_feed_posts() -> List[Dict[str, Any]]:
             "id": p["id"],
             "author": p["author"],
             "hasDeletePin": bool(p["delete_pin_hash"]),
+            "isHidden": bool(p["is_hidden"]),
             "conditionTag": p["condition_tag"],
             "title": p["title"],
             "theme": p["theme"],
@@ -531,4 +549,22 @@ def delete_feed_post(post_id: str, pin: str = "", is_admin: bool = False) -> str
 def delete_comment(comment_id: str) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM feed_comments WHERE id = ?", (comment_id,))
+        return cur.rowcount > 0
+
+
+def set_feed_post_hidden(post_id: str, hidden: bool) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE feed_posts SET is_hidden = ? WHERE id = ?",
+            (1 if hidden else 0, post_id),
+        )
+        return cur.rowcount > 0
+
+
+def set_comment_hidden(comment_id: str, hidden: bool) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE feed_comments SET is_hidden = ? WHERE id = ?",
+            (1 if hidden else 0, comment_id),
+        )
         return cur.rowcount > 0
