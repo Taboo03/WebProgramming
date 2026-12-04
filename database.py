@@ -127,7 +127,7 @@ def _seed_official_courses(conn: sqlite3.Connection) -> None:
             34,
             1,
             1,
-            38,
+            0,
             "linear-gradient(135deg, #0369a1 0%, #0284c7 55%, #0ea5e9 100%)",
             "목포대에서 청계오거리를 지나 톱머리 해안도로를 따라 바다 옆을 시원하게 달린 뒤 학교로 복귀하는 최단 해안 루프",
             json.dumps(["⏱️ 45분 이하", "🔰 초보 추천", "🌅 노을 명소", "🚦 신호 적음"], ensure_ascii=False),
@@ -150,7 +150,7 @@ def _seed_official_courses(conn: sqlite3.Connection) -> None:
             46,
             0,
             0,
-            51,
+            0,
             "linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #1d4ed8 100%)",
             "목포대생 부동의 1위 밤바리 코스! 평화광장 바닷길과 유달산 일주도로를 지나 조명 켜진 목포대교를 건너 복귀하는 야경 루프",
             json.dumps(["🌙 야경 최상", "💡 가로등 밝음", "⛰️ 와인딩 포함"], ensure_ascii=False),
@@ -173,7 +173,7 @@ def _seed_official_courses(conn: sqlite3.Connection) -> None:
             65,
             1,
             1,
-            29,
+            0,
             "linear-gradient(135deg, #064e3b 0%, #047857 55%, #0284c7 100%)",
             "압해도를 거쳐 국내 4위 길이(7.2km) 천사대교 위를 시원하게 달리고 암태도에서 회차해 복귀하는 압도적 개방감의 루프",
             json.dumps(["🌊 바다 한가운데", "🔰 초보 추천", "🚦 신호 적음"], ensure_ascii=False),
@@ -196,7 +196,7 @@ def _seed_official_courses(conn: sqlite3.Connection) -> None:
             48,
             1,
             1,
-            24,
+            0,
             "linear-gradient(135deg, #78350f 0%, #b45309 55%, #dc2626 100%)",
             "신호등과 과속방지턱에 지쳤을 때 추천! 남악을 지나 영암 F1 서킷 앞길과 영암호 방조제 직선 도로를 달리는 크루징 코스",
             json.dumps(["⏱️ 45분 이하", "🛣️ 직선 주로", "🚦 신호 거의 없음", "🔰 초보 추천"], ensure_ascii=False),
@@ -240,7 +240,7 @@ def _seed_feed_posts(conn: sqlite3.Connection) -> None:
             22,
             1,
             1,
-            27,
+            0,
             "시험 기간에 30분만 딱 바람 쐬고 오기 최고예요. 학교에서 10km도 안 떨어져 있어서 부담 없고 차도 거의 없습니다!",
             json.dumps(
                 [{"name": "무안 회산백련지", "lat": 34.9389, "lng": 126.5295, "desc": "한적한 호수 외곽도로 순환"}],
@@ -260,7 +260,7 @@ def _seed_feed_posts(conn: sqlite3.Connection) -> None:
             44,
             1,
             1,
-            34,
+            0,
             "기본 톱머리 코스에서 황토갯벌랜드까지 살짝 더 올라갔다 왔는데 해질녘 바다 색감이 미쳤어요. 노면도 깔끔합니다.",
             json.dumps(
                 [
@@ -283,7 +283,7 @@ def _seed_feed_posts(conn: sqlite3.Connection) -> None:
             36,
             1,
             0,
-            41,
+            0,
             "남악에서 드라이브스루로 아아 하나 픽업해서 평화광장-갓바위 돌고 오면 진짜 완벽한 저녁 루틴입니다.",
             json.dumps(
                 [
@@ -307,7 +307,7 @@ def _seed_feed_posts(conn: sqlite3.Connection) -> None:
             49,
             1,
             1,
-            19,
+            0,
             "신호등 스트레스 없이 쭉 달리기 좋은데 방조제 직선 구간 단속 카메라만 조심하세요!",
             json.dumps(
                 [
@@ -330,7 +330,7 @@ def _seed_feed_posts(conn: sqlite3.Connection) -> None:
             68,
             1,
             1,
-            31,
+            0,
             "거리는 좀 있지만 날씨 맑은 날 천사대교 건너면 스트레스 다 풀립니다. 해무 낀 날엔 속도 줄이세요!",
             json.dumps(
                 [

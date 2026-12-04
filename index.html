@@ -4,28 +4,43 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DriveWave LOOP - 내 위치 출발 무정차 드라이브 코스</title>
-  <!-- Leaflet 실제 지도 (jsDelivr CDN - 국내 빠르고 안정적) -->
+  <title>DriveWave — 내 위치 출발 무정차 드라이브</title>
+  <!-- Pretendard + Cormorant Garamond (에디토리얼 워드마크) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&display=swap" />
+  <!-- Leaflet 실제 지도 -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="style.css">
 </head>
 
-<body>
+<body data-theme="cream">
+
+  <!-- 은은한 겨울 눈송이 레이어 (헤더에서 끄기/켜기 가능) -->
+  <div id="snowLayer" class="snow-layer" aria-hidden="true"></div>
 
   <!-- 1. 상단 헤더 -->
   <header class="header">
+    <div class="holiday-ribbon" aria-hidden="true"></div>
     <div class="header-container">
       <div class="logo" onclick="window.scrollTo({top: 0, behavior: 'smooth'})">
-        <span class="logo-icon">🛞</span>
-        <span class="logo-text">DriveWave <em class="campus-badge">무정차 LOOP</em></span>
+        <span class="logo-wordmark">DriveWave</span>
+        <em class="campus-badge">HOLIDAY</em>
       </div>
 
       <nav class="nav-links">
         <a href="#courses" class="active">추천 코스</a>
-        <a href="#loop-planner">경로 커스텀 &amp; 지도</a>
-        <a href="#community">주변 경로 피드</a>
-        <button type="button" class="btn-dice-sm" onclick="pickRandomCourse()">🎲 랜덤 추천</button>
-        <button type="button" class="btn-primary-sm" onclick="startBlankCustomRoute()">+ 직접 경로 짜기</button>
+        <a href="#loop-planner">경로 &amp; 지도</a>
+        <a href="#community">주변 피드</a>
+        <button type="button" class="btn-theme-toggle" id="themeToggleBtn" onclick="toggleHolidayTheme()" title="스노우 크림 / 윈터 미드나잇 전환">
+          미드나잇
+        </button>
+        <button type="button" class="btn-snow-toggle active" id="snowToggleBtn" onclick="toggleSnowEffect()" title="눈송이 효과 켜기/끄기">
+          눈 끄기
+        </button>
+        <button type="button" class="btn-dice-sm" onclick="pickRandomCourse()">랜덤</button>
+        <button type="button" class="btn-primary-sm" onclick="startBlankCustomRoute()">직접 짜기</button>
       </nav>
     </div>
   </header>
@@ -88,23 +103,21 @@
         <div class="filter-panel-header">
           <div>
             <h1>내 위치 출발, 안 내리고 한 바퀴</h1>
-            <p class="filter-sub">어디서든 현재 위치 기준으로 드라이브스루(DT)·전망대 순환 코스를 자동 추천하고 직접 수정할 수 있습니다.</p>
+            <p class="filter-sub">가까운 드라이브스루와 전망 포인트를 묶어 바로 떠나는 겨울 순환 드라이브.</p>
           </div>
           <div class="header-action-group">
-            <button type="button" class="btn-random-hero" onclick="pickRandomCourse()">🎲 오늘 뭐 돌지?</button>
+            <button type="button" class="btn-random-hero" onclick="pickRandomCourse()">오늘의 랜덤 코스</button>
           </div>
         </div>
 
         <div class="filter-controls-row">
           <div class="filter-chips" id="filterChips">
             <button type="button" class="chip-btn active" data-filter="all" onclick="setTopFilter('all')">전체</button>
-            <button type="button" class="chip-btn" data-filter="min30" onclick="setTopFilter('min30')">⏱️ 30분 컷</button>
-            <button type="button" class="chip-btn" data-filter="min60" onclick="setTopFilter('min60')">🕒 1시간
-              내외</button>
-            <button type="button" class="chip-btn" data-filter="min60plus" onclick="setTopFilter('min60plus')">🛣️ 1시간+
-              여유</button>
-            <button type="button" class="chip-btn" data-filter="dt" onclick="setTopFilter('dt')">🚗 DT 포함</button>
-            <button type="button" class="chip-btn" data-filter="view" onclick="setTopFilter('view')">⛰️ 전망·야경</button>
+            <button type="button" class="chip-btn" data-filter="min30" onclick="setTopFilter('min30')">30분 컷</button>
+            <button type="button" class="chip-btn" data-filter="min60" onclick="setTopFilter('min60')">1시간 내외</button>
+            <button type="button" class="chip-btn" data-filter="min60plus" onclick="setTopFilter('min60plus')">1시간+ 여유</button>
+            <button type="button" class="chip-btn" data-filter="dt" onclick="setTopFilter('dt')">DT 포함</button>
+            <button type="button" class="chip-btn" data-filter="view" onclick="setTopFilter('view')">전망·야경</button>
           </div>
         </div>
       </div>
@@ -114,11 +127,11 @@
     <section class="courses-section" id="courses">
       <div class="section-header-row">
         <div>
-          <h2 id="topSectionTitle">✨ 오늘의 추천 코스 6선</h2>
-          <span class="sub-desc">위에서 원하는 시간·조건을 고른 뒤 [새 조합 뽑기]를 누르면 그 조건에 맞는 새 코스 6개를 조합해 드립니다.</span>
+          <h2 id="topSectionTitle">오늘의 추천 코스 6선</h2>
+          <span class="sub-desc">원하는 시간이나 조건을 고른 뒤 새 조합 뽑기를 눌러보세요.</span>
         </div>
         <button type="button" class="btn-reroll-courses" onclick="rerollRecommendedCourses()">
-          🔄 새 조합 뽑기
+          새 조합 뽑기
         </button>
       </div>
 
@@ -131,16 +144,16 @@
     <section class="planner-section" id="loop-planner">
       <div class="section-header-row">
         <div>
-          <h2>🧭 경로 커스텀 플래너 &amp; 실제 도로 지도</h2>
-          <span class="sub-desc">경유지 순서를 바꾸거나 주변 명소를 추가해 나만의 루프로 수정하고, 바로 내비로 출발하거나 피드에 공유하세요.</span>
+          <h2>경로 커스텀 &amp; 도로 지도</h2>
+          <span class="sub-desc">경유지를 자유롭게 편집하고 내비게이션으로 바로 출발할 수 있습니다.</span>
         </div>
         <div class="selected-course-actions">
-          <span class="modified-pill" id="modifiedBadge" style="display: none;">✏️ 경로 수정됨</span>
+          <span class="modified-pill" id="modifiedBadge" style="display: none;">경로 수정됨</span>
           <button type="button" class="btn-copy-link-top" onclick="copyCurrentRouteLink()">
-            🔗 경로 링크 복사
+            링크 복사
           </button>
           <button type="button" class="btn-share-custom" onclick="openShareModal()">
-            💾 후기와 함께 피드에 공유
+            피드에 공유
           </button>
         </div>
       </div>
@@ -185,6 +198,21 @@
             <p class="route-summary-stats" id="currentCourseSummary">-</p>
 
             <div class="drive-specs-row" id="currentCourseSpecs"></div>
+
+            <!-- 목표 시간별 자동 순환 루프 생성 바 -->
+            <div class="auto-loop-bar">
+              <select id="autoLoopDurationSelect" class="spot-radius-select" title="자동 루프 목표 주행 시간">
+                <option value="any">시간 무관</option>
+                <option value="30">30분</option>
+                <option value="60">1시간</option>
+                <option value="90">1시간 30분</option>
+                <option value="120">2시간</option>
+              </select>
+              <button type="button" class="btn-auto-loop" onclick="generateAutoLoopAroundOrigin()"
+                title="선택한 목표 시간에 맞춰 주변 스팟으로 순환 루프 자동 생성">
+                자동 루프 생성
+              </button>
+            </div>
 
             <div class="timeline-toolbar">
               <span class="toolbar-hint">경유지 순서 변경·삭제 가능 (최대 6곳)</span>
@@ -263,15 +291,15 @@
             </div>
           </div>
 
-          <!-- 주변 관광 명소 & 드라이브 스팟 추가 패널 (실시간 Overpass API 연동) -->
+          <!-- 주변 관광 명소 & 드라이브 스팟 추가 패널 -->
           <div class="spot-explorer-card">
             <div class="spot-explorer-header">
               <div>
                 <div class="spot-title-row">
-                  <h3>📍 현재 위치 기준 주변 명소·스팟</h3>
-                  <span class="spot-source-pill" id="spotSourcePill">실시간 탐색 중...</span>
+                  <h3>주변 명소 · 드라이브스루</h3>
+                  <span class="spot-source-pill" id="spotSourcePill">탐색 중...</span>
                 </div>
-                <span class="spot-sub" id="spotSubText">출발지(또는 GPS) 반경 18km 내 실제 명소를 불러와 거리순으로 보여줍니다.</span>
+                <span class="spot-sub" id="spotSubText">출발지 반경 내 드라이브스루와 전망 스팟을 거리순으로 불러옵니다.</span>
               </div>
               <div class="spot-controls-right">
                 <select id="spotRadiusSelect" class="spot-radius-select" onchange="onSpotRadiusChange()"
@@ -281,28 +309,14 @@
                   <option value="15000" selected>반경 15km</option>
                   <option value="20000">반경 20km</option>
                 </select>
-                <select id="autoLoopDurationSelect" class="spot-radius-select" title="자동 루프 목표 주행 시간">
-                  <option value="any">시간 상관없음</option>
-                  <option value="30">⏱️ 30분</option>
-                  <option value="60">🕒 1시간</option>
-                  <option value="90">🛣️ 1시간 30분</option>
-                  <option value="120">🌄 2시간</option>
-                </select>
-                <button type="button" class="btn-auto-loop" onclick="generateAutoLoopAroundOrigin()"
-                  title="선택한 반경과 목표 시간에 맞춰 순환 루프 자동 생성">
-                  ✨ 주변 자동 루프 생성
-                </button>
               </div>
             </div>
             <div class="spot-cat-tabs" id="spotCatTabs">
               <button type="button" class="spot-tab active" data-cat="all" onclick="setSpotCategory('all')">전체</button>
-              <button type="button" class="spot-tab" data-cat="rest" onclick="setSpotCategory('rest')">🚗
-                드라이브스루(DT)</button>
-              <button type="button" class="spot-tab" data-cat="sea" onclick="setSpotCategory('sea')">🌊 바다·자연뷰</button>
-              <button type="button" class="spot-tab" data-cat="night" onclick="setSpotCategory('night')">🌉
-                야경·대교</button>
-              <button type="button" class="spot-tab" data-cat="sight" onclick="setSpotCategory('sight')">⛰️
-                전망·명소</button>
+              <button type="button" class="spot-tab" data-cat="rest" onclick="setSpotCategory('rest')">드라이브스루(DT)</button>
+              <button type="button" class="spot-tab" data-cat="sea" onclick="setSpotCategory('sea')">바다·자연</button>
+              <button type="button" class="spot-tab" data-cat="night" onclick="setSpotCategory('night')">야경·대교</button>
+              <button type="button" class="spot-tab" data-cat="sight" onclick="setSpotCategory('sight')">전망·명소</button>
             </div>
 
             <div class="spot-grid" id="nearbySpotGrid">
@@ -313,14 +327,14 @@
       </div>
     </section>
 
-    <!-- 5. [3단] 주변 유저 공유 경로 & 도로 후기 피드 (반경 필터 + 정렬 + 더보기) -->
+    <!-- 5. [3단] 주변 유저 공유 경로 & 도로 후기 피드 -->
     <section class="feed-section" id="community">
       <div class="section-header-row">
         <div>
-          <h2>🗺️ 주변 유저 공유 경로 &amp; 리얼 후기 피드</h2>
-          <span class="sub-desc">사람들이 직접 만들고 다녀온 경로가 여기에 쌓입니다. 내 위치 기준 반경으로 근방 코스만 골라보세요.</span>
+          <h2>주변 드라이브 피드</h2>
+          <span class="sub-desc">내 위치 기준 반경 안에서 다른 운전자들이 다녀온 경로와 후기를 확인하세요.</span>
         </div>
-        <button type="button" class="btn-primary-sm" onclick="openShareModal()">+ 현재 경로 피드에 공유</button>
+        <button type="button" class="btn-primary-sm" onclick="openShareModal()">현재 경로 공유</button>
       </div>
 
       <!-- 반경 필터 & 정렬 & 검색 바 -->

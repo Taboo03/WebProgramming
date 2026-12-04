@@ -920,11 +920,51 @@ body {
   color: #cbd5e1;
   border: 1px solid var(--border-strong);
   border-radius: 14px;
-  padding: 3px 9px;
+  padding: 3px 6px 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.14s;
+}
+
+.recent-chip-select {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.recent-chip-del {
+  background: none;
+  border: none;
+  color: var(--h-text-muted, var(--text-muted));
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.recent-chip-del:hover {
+  color: var(--h-accent, var(--accent-rose));
+}
+
+.btn-recent-clear {
+  background: none;
+  border: none;
+  color: var(--h-text-muted, var(--text-muted));
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.14s;
+  text-decoration: underline;
+  padding: 0 2px;
+}
+
+.btn-recent-clear:hover {
+  color: var(--h-accent, var(--accent-rose));
 }
 
 .recent-chip:hover {
@@ -1149,8 +1189,15 @@ body {
   flex-shrink: 0;
 }
 
-.origin-node .node-badge { background: var(--accent-emerald); color: #052e22; }
-.return-node .node-badge { background: var(--accent-amber); color: #2b1803; }
+.origin-node .node-badge {
+  background: var(--accent-emerald);
+  color: #052e22;
+}
+
+.return-node .node-badge {
+  background: var(--accent-amber);
+  color: #2b1803;
+}
 
 .node-text {
   flex: 1;
@@ -1482,9 +1529,17 @@ body {
   display: inline-block;
 }
 
-.dot-origin { background: var(--accent-emerald); }
-.dot-wp { background: var(--accent-sky); }
-.dot-spot { background: var(--accent-violet); }
+.dot-origin {
+  background: var(--accent-emerald);
+}
+
+.dot-wp {
+  background: var(--accent-sky);
+}
+
+.dot-spot {
+  background: var(--accent-violet);
+}
 
 /* 주변 명소 탐색/추가 카드 */
 .spot-explorer-card {
@@ -2304,6 +2359,7 @@ body {
 
 /* 10. 반응형 & 모바일 최적화 (운전자 동선 순서 재배치 + 가로 짤림 방지) */
 @media (max-width: 1040px) {
+
   .hero-context-section,
   .review-layout-grid {
     grid-template-columns: 1fr;
@@ -2325,12 +2381,29 @@ body {
     display: contents;
   }
 
-  .origin-panel-card { order: 1; }
-  .map-wrapper { order: 2; }
-  .nav-export-card { order: 3; }
-  .timeline-panel-card { order: 4; }
-  .spot-explorer-card { order: 5; }
-  .link-save-card { order: 6; }
+  .origin-panel-card {
+    order: 1;
+  }
+
+  .map-wrapper {
+    order: 2;
+  }
+
+  .nav-export-card {
+    order: 3;
+  }
+
+  .timeline-panel-card {
+    order: 4;
+  }
+
+  .spot-explorer-card {
+    order: 5;
+  }
+
+  .link-save-card {
+    order: 6;
+  }
 }
 
 @media (max-width: 720px) {
@@ -2420,8 +2493,13 @@ body {
   }
 
   .btn-auto-loop {
-    width: 100%;
+    width: auto;
+    flex-shrink: 0;
     padding: 8px 12px;
+  }
+
+  .auto-loop-bar select {
+    min-width: 110px;
   }
 
   /* 지도 오버레이가 줌 버튼과 겹치지 않도록 정리 */
@@ -2487,5 +2565,786 @@ body {
     text-align: center;
     font-size: 12px;
     padding: 10px 14px;
+  }
+}
+
+
+/* ==========================================================================
+   11. HOLIDAY EDITORIAL REDESIGN — 스노우 크림(Light) & 윈터 미드나잇(Dark)
+   - AI 템플릿 티(네온/무지개 그라데이션) 제거 + 고급 홀리데이 컬러 시스템
+   ========================================================================== */
+
+body {
+  font-family: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* 테마 A: 스노우 크림 (Warm Ivory Holiday — 기본) */
+body[data-theme="cream"] {
+  --h-bg: #f8f5ef;
+  --h-surface: #ffffff;
+  --h-surface-alt: #f3eee4;
+  --h-elevated: #ede6d8;
+  --h-border: #e5ddd0;
+  --h-border-strong: #d5c9b6;
+  --h-text: #1c2420;
+  --h-text-sub: #5c6660;
+  --h-text-muted: #8a928d;
+  --h-primary: #1b3b2f;
+  /* 딥 포레스트 그린 */
+  --h-primary-hover: #142c23;
+  --h-primary-fg: #faf7f2;
+  --h-accent: #9e2a38;
+  /* 딥 버건디 */
+  --h-accent-soft: rgba(158, 42, 56, 0.1);
+  --h-gold: #9a7432;
+  /* 샴페인 골드(라이트용 딥 톤) */
+  --h-gold-soft: rgba(184, 146, 74, 0.14);
+  --h-green-soft: rgba(27, 59, 47, 0.1);
+  --h-shadow: 0 2px 12px rgba(28, 36, 32, 0.05);
+  --h-shadow-hover: 0 8px 24px rgba(28, 36, 32, 0.09);
+  --h-header-bg: rgba(248, 245, 239, 0.9);
+  --h-snow-color: rgba(154, 116, 50, 0.28);
+}
+
+/* 테마 B: 윈터 미드나잇 (Forest Charcoal Holiday — 야간 드라이브용) */
+body[data-theme="midnight"] {
+  --h-bg: #0d1412;
+  --h-surface: #141e1b;
+  --h-surface-alt: #101916;
+  --h-elevated: #1b2824;
+  --h-border: #24342f;
+  --h-border-strong: #324841;
+  --h-text: #f4efe6;
+  --h-text-sub: #a5b2ac;
+  --h-text-muted: #6f7e77;
+  --h-primary: #d6b370;
+  /* 샴페인 골드 */
+  --h-primary-hover: #e2c385;
+  --h-primary-fg: #131c19;
+  --h-accent: #c94a5a;
+  /* 웜 버건디 */
+  --h-accent-soft: rgba(201, 74, 90, 0.16);
+  --h-gold: #d6b370;
+  --h-gold-soft: rgba(214, 179, 112, 0.14);
+  --h-green-soft: rgba(74, 165, 125, 0.16);
+  --h-shadow: 0 6px 20px rgba(0, 0, 0, 0.26);
+  --h-shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.38);
+  --h-header-bg: rgba(13, 20, 18, 0.9);
+  --h-snow-color: rgba(244, 239, 230, 0.32);
+}
+
+body[data-theme] {
+  background-color: var(--h-bg);
+  color: var(--h-text);
+}
+
+/* 최상단 2px 홀리데이 리본 */
+.holiday-ribbon {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(90deg, #1b3b2f 0%, #c8a45d 50%, #9e2a38 100%);
+}
+
+/* 은은한 눈송이 레이어 (시선 방해 X) */
+.snow-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 900;
+  overflow: hidden;
+  transition: opacity 0.35s ease;
+}
+
+.snow-layer.off {
+  opacity: 0;
+}
+
+.snowflake {
+  position: absolute;
+  top: -12px;
+  border-radius: 50%;
+  background: var(--h-snow-color);
+  animation-name: snowfall-drift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes snowfall-drift {
+  0% {
+    transform: translate3d(0, -10px, 0);
+    opacity: 0;
+  }
+
+  12% {
+    opacity: 0.9;
+  }
+
+  85% {
+    opacity: 0.8;
+  }
+
+  100% {
+    transform: translate3d(28px, 102vh, 0);
+    opacity: 0;
+  }
+}
+
+/* 헤더 & 에디토리얼 워드마크 */
+body[data-theme] .header {
+  background: var(--h-header-bg);
+  border-bottom: 1px solid var(--h-border);
+}
+
+.logo-wordmark {
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  color: var(--h-text);
+  line-height: 1;
+}
+
+body[data-theme] .campus-badge {
+  background: transparent;
+  color: var(--h-accent);
+  border: 1px solid var(--h-accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+body[data-theme] .nav-links a {
+  color: var(--h-text-sub);
+  font-weight: 600;
+}
+
+body[data-theme] .nav-links a:hover,
+body[data-theme] .nav-links a.active {
+  color: var(--h-text);
+}
+
+/* 테마 / 눈 토글 & 헤더 버튼 (그라데이션 제거 → 단정한 단색) */
+.btn-theme-toggle,
+.btn-snow-toggle {
+  background: var(--h-surface);
+  color: var(--h-text-sub);
+  border: 1px solid var(--h-border-strong);
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s;
+}
+
+.btn-theme-toggle:hover,
+.btn-snow-toggle:hover {
+  border-color: var(--h-text);
+  color: var(--h-text);
+}
+
+.btn-snow-toggle.active {
+  color: var(--h-gold);
+  border-color: var(--h-gold);
+  background: var(--h-gold-soft);
+}
+
+body[data-theme] .btn-dice-sm {
+  background: transparent;
+  color: var(--h-accent);
+  border: 1px solid var(--h-accent);
+  border-radius: 8px;
+}
+
+body[data-theme] .btn-dice-sm:hover {
+  background: var(--h-accent);
+  color: #ffffff;
+}
+
+body[data-theme] .btn-primary-sm,
+body[data-theme] .btn-primary-md,
+body[data-theme] .btn-random-hero,
+body[data-theme] .btn-auto-loop,
+body[data-theme] .btn-load-route,
+body[data-theme] .btn-origin-search,
+body[data-theme] .btn-comment-submit {
+  background: var(--h-primary);
+  color: var(--h-primary-fg);
+  border: none;
+  box-shadow: none;
+}
+
+body[data-theme] .btn-primary-sm:hover,
+body[data-theme] .btn-primary-md:hover,
+body[data-theme] .btn-random-hero:hover,
+body[data-theme] .btn-auto-loop:hover,
+body[data-theme] .btn-load-route:hover {
+  background: var(--h-primary-hover);
+  box-shadow: none;
+}
+
+/* 주요 서피스 & 카드 공통 */
+body[data-theme] .weather-card,
+body[data-theme] .filter-panel,
+body[data-theme] .planner-section,
+body[data-theme] .feed-controls-bar,
+body[data-theme] .feed-card,
+body[data-theme] .modal-box {
+  background: var(--h-surface);
+  border: 1px solid var(--h-border);
+  box-shadow: var(--h-shadow);
+}
+
+body[data-theme] .panel-card,
+body[data-theme] .spot-explorer-card,
+body[data-theme] .feed-route-strip,
+body[data-theme] .feed-comments-drawer,
+body[data-theme] .draft-spots-list {
+  background: var(--h-surface-alt);
+  border: 1px solid var(--h-border);
+}
+
+body[data-theme] .nav-export-card {
+  background: var(--h-surface-alt);
+  border-color: var(--h-border-strong);
+}
+
+/* 타이포그래피 컬러 정리 */
+body[data-theme] h1,
+body[data-theme] h2,
+body[data-theme] h3,
+body[data-theme] .weather-temp-row strong,
+body[data-theme] .card-body h3,
+body[data-theme] .route-title-bar h3,
+body[data-theme] .node-text strong,
+body[data-theme] .spot-info strong,
+body[data-theme] .current-origin-text strong,
+body[data-theme] .feed-author,
+body[data-theme] .feed-title-row h3,
+body[data-theme] .spot-explorer-header h3 {
+  color: var(--h-text);
+  letter-spacing: -0.02em;
+}
+
+body[data-theme] .sub-desc,
+body[data-theme] .filter-sub,
+body[data-theme] .weather-desc,
+body[data-theme] .weather-temp-row span,
+body[data-theme] .weather-meta-item,
+body[data-theme] .card-body p,
+body[data-theme] .route-summary-stats,
+body[data-theme] .export-desc,
+body[data-theme] .node-text span,
+body[data-theme] .spot-sub,
+body[data-theme] .spot-info span,
+body[data-theme] .feed-review-body,
+body[data-theme] .feed-route-strip,
+body[data-theme] .comment-item,
+body[data-theme] .link-guide-box {
+  color: var(--h-text-sub);
+}
+
+body[data-theme] .toolbar-hint,
+body[data-theme] .recent-label,
+body[data-theme] .feed-time,
+body[data-theme] .footer-note {
+  color: var(--h-text-muted);
+}
+
+body[data-theme] .step-label {
+  color: var(--h-accent);
+  letter-spacing: 0.01em;
+}
+
+/* 날씨 카드 세부 */
+body[data-theme] .region-pill {
+  background: var(--h-green-soft);
+  color: var(--h-primary);
+}
+
+body[data-theme="midnight"] .region-pill {
+  color: var(--h-gold);
+}
+
+body[data-theme] .weather-icon-box {
+  background: var(--h-surface-alt);
+  border: 1px solid var(--h-border);
+}
+
+body[data-theme] .weather-footer {
+  border-top-color: var(--h-border);
+}
+
+body[data-theme="cream"] .dust-pill {
+  background: var(--h-surface-alt);
+  color: var(--h-text-sub);
+}
+
+body[data-theme="cream"] .dust-pill.dust-good {
+  background: #e6f4ee;
+  color: #1b5e43;
+}
+
+body[data-theme="cream"] .dust-pill.dust-normal {
+  background: #eaf2f8;
+  color: #24577a;
+}
+
+body[data-theme="cream"] .dust-pill.dust-bad {
+  background: #fdf0dd;
+  color: #9a5b13;
+}
+
+body[data-theme="cream"] .dust-pill.dust-verybad {
+  background: #fbe6e8;
+  color: #9e2a38;
+}
+
+/* 필터 칩, 스팟 탭, 반경 칩 */
+body[data-theme] .chip-btn,
+body[data-theme] .spot-tab,
+body[data-theme] .radius-btn,
+body[data-theme] .recent-chip,
+body[data-theme] .btn-tiny,
+body[data-theme] .btn-gps,
+body[data-theme] .btn-feed-action,
+body[data-theme] .btn-cancel {
+  background: var(--h-surface);
+  border: 1px solid var(--h-border-strong);
+  color: var(--h-text-sub);
+}
+
+body[data-theme] .chip-btn:hover,
+body[data-theme] .spot-tab:hover,
+body[data-theme] .radius-btn:hover,
+body[data-theme] .recent-chip:hover,
+body[data-theme] .btn-gps:hover,
+body[data-theme] .btn-feed-action:hover {
+  border-color: var(--h-primary);
+  color: var(--h-text);
+}
+
+body[data-theme] .chip-btn.active,
+body[data-theme] .spot-tab.active,
+body[data-theme] .radius-btn.active {
+  background: var(--h-primary);
+  border-color: var(--h-primary);
+  color: var(--h-primary-fg);
+}
+
+/* 추천 코스 카드 — 무지개 배너 제거, 고급 에디토리얼 스타일 */
+body[data-theme] .course-card {
+  background: var(--h-surface);
+  border: 1px solid var(--h-border);
+  box-shadow: var(--h-shadow);
+}
+
+body[data-theme] .course-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--h-border-strong);
+  box-shadow: var(--h-shadow-hover);
+}
+
+body[data-theme] .course-card.selected {
+  border-color: var(--h-accent);
+  box-shadow: 0 0 0 1px var(--h-accent), var(--h-shadow-hover);
+}
+
+body[data-theme] .card-banner {
+  background: var(--h-surface-alt) !important;
+  border-bottom: 1px solid var(--h-border);
+  min-height: auto;
+  padding: 13px 16px;
+  gap: 8px;
+}
+
+body[data-theme] .badge-theme {
+  background: transparent;
+  color: var(--h-accent);
+  padding: 0;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+body[data-theme] .badge-loop {
+  background: var(--h-gold-soft);
+  color: var(--h-gold);
+  border: 1px solid rgba(184, 146, 74, 0.35);
+  font-weight: 700;
+}
+
+body[data-theme] .card-loop-graphic {
+  background: transparent;
+  color: var(--h-text-sub);
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+body[data-theme] .mini-tag,
+body[data-theme] .spec-chip {
+  background: var(--h-surface-alt);
+  color: var(--h-text-sub);
+  border: 1px solid var(--h-border);
+}
+
+body[data-theme] .card-specs {
+  border-top-color: var(--h-border);
+  color: var(--h-text);
+}
+
+/* 버튼류 (복사, 공유, 새 조합 뽑기) */
+body[data-theme] .btn-reroll-courses,
+body[data-theme] .btn-copy-link-top,
+body[data-theme] .btn-share-custom,
+body[data-theme] .btn-paste-load,
+body[data-theme] .btn-load-more {
+  background: var(--h-surface);
+  color: var(--h-primary);
+  border: 1px solid var(--h-primary);
+}
+
+body[data-theme] .btn-reroll-courses:hover,
+body[data-theme] .btn-copy-link-top:hover,
+body[data-theme] .btn-share-custom:hover,
+body[data-theme] .btn-load-more:hover {
+  background: var(--h-primary);
+  color: var(--h-primary-fg);
+}
+
+body[data-theme] .btn-copy-link {
+  background: var(--h-accent);
+  color: #ffffff;
+}
+
+body[data-theme] .link-guide-box {
+  background: var(--h-gold-soft);
+  border: 1px dashed var(--h-border-strong);
+}
+
+body[data-theme] .link-guide-box p,
+body[data-theme] .link-guide-box strong {
+  color: var(--h-text);
+}
+
+/* 입력창, 셀렉트, 타임라인, 스팟 아이템 */
+body[data-theme] input,
+body[data-theme] select,
+body[data-theme] textarea,
+body[data-theme] .current-origin-bar,
+body[data-theme] .origin-search-results {
+  background: var(--h-surface);
+  border-color: var(--h-border-strong);
+  color: var(--h-text);
+}
+
+body[data-theme] .loop-timeline li,
+body[data-theme] .spot-item-card {
+  background: var(--h-surface);
+  border: 1px solid var(--h-border);
+}
+
+body[data-theme] .loop-timeline li {
+  border-left: 3px solid var(--h-primary);
+}
+
+body[data-theme] .loop-timeline li.origin-node {
+  border-left-color: #1b5e43;
+  background: var(--h-green-soft);
+}
+
+body[data-theme] .loop-timeline li.return-node {
+  border-left-color: var(--h-accent);
+  background: var(--h-accent-soft);
+}
+
+body[data-theme] .node-badge {
+  background: var(--h-primary);
+  color: var(--h-primary-fg);
+}
+
+body[data-theme] .origin-node .node-badge {
+  background: #1b5e43;
+  color: #ffffff;
+}
+
+body[data-theme] .return-node .node-badge {
+  background: var(--h-accent);
+  color: #ffffff;
+}
+
+body[data-theme] .btn-wp-ctl {
+  background: var(--h-surface-alt);
+  border-color: var(--h-border-strong);
+  color: var(--h-text-sub);
+}
+
+body[data-theme] .spot-item-card.added {
+  border-color: var(--h-accent);
+  background: var(--h-accent-soft);
+}
+
+body[data-theme] .btn-spot-toggle {
+  background: var(--h-surface-alt);
+  color: var(--h-primary);
+  border: 1px solid var(--h-border-strong);
+}
+
+body[data-theme] .btn-spot-toggle:hover {
+  background: var(--h-primary);
+  color: var(--h-primary-fg);
+  border-color: var(--h-primary);
+}
+
+body[data-theme] .btn-spot-toggle.is-added {
+  background: var(--h-accent);
+  color: #ffffff;
+  border-color: var(--h-accent);
+}
+
+body[data-theme] .spot-dist-tag,
+body[data-theme] .feed-stats-inline,
+body[data-theme] .comment-item strong {
+  color: var(--h-accent);
+}
+
+body[data-theme] .spot-source-pill,
+body[data-theme] .feed-origin-label,
+body[data-theme] .feed-dist-badge,
+body[data-theme] .nonstop-badge {
+  background: var(--h-gold-soft);
+  color: var(--h-gold);
+  border: 1px solid rgba(184, 146, 74, 0.35);
+}
+
+body[data-theme] .review-tag-badge {
+  background: var(--h-accent-soft);
+  color: var(--h-accent);
+}
+
+body[data-theme] .seg-chip {
+  background: var(--h-surface);
+  color: var(--h-text-sub);
+  border: 1px solid var(--h-border);
+}
+
+body[data-theme] .seg-chip:hover {
+  border-color: var(--h-primary);
+  color: var(--h-text);
+}
+
+/* 지도 컨테이너 & 오버레이 */
+body[data-theme] .map-wrapper {
+  border-color: var(--h-border-strong);
+  background: var(--h-surface-alt);
+}
+
+body[data-theme="cream"] .leaflet-tile-pane {
+  filter: saturate(0.88) contrast(1.02);
+}
+
+body[data-theme="midnight"] .leaflet-tile-pane {
+  filter: brightness(0.84) contrast(1.08) saturate(0.85);
+}
+
+body[data-theme] .overlay-chip,
+body[data-theme] .map-legend {
+  background: var(--h-surface);
+  color: var(--h-text);
+  border: 1px solid var(--h-border-strong);
+}
+
+body[data-theme] .overlay-btn {
+  background: var(--h-primary);
+  color: var(--h-primary-fg);
+}
+
+body[data-theme] .leaflet-popup-content-wrapper,
+body[data-theme] .leaflet-popup-tip {
+  background: var(--h-surface);
+  color: var(--h-text);
+  border-color: var(--h-border-strong);
+}
+
+/* 위치 거부 배너 & 푸터 & 토스트 */
+body[data-theme] .location-banner {
+  background: var(--h-gold-soft);
+  border-color: rgba(184, 146, 74, 0.45);
+}
+
+body[data-theme] .location-banner-text strong {
+  color: var(--h-accent);
+}
+
+body[data-theme] .location-banner-text span {
+  color: var(--h-text-sub);
+}
+
+body[data-theme] .btn-banner-gps {
+  background: var(--h-accent);
+  color: #ffffff;
+}
+
+body[data-theme] .site-footer {
+  background: var(--h-surface);
+  border-top: 1px solid var(--h-border);
+}
+
+body[data-theme] .toast-msg {
+  background: var(--h-primary);
+  color: var(--h-primary-fg);
+  border: 1px solid var(--h-gold);
+}
+
+.auto-loop-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--h-surface, var(--bg-elevated));
+  border: 1px solid var(--h-border, var(--border-strong));
+}
+
+.auto-loop-bar select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.auto-loop-bar .btn-auto-loop {
+  padding: 7px 14px;
+  font-size: 12px;
+}
+
+body[data-theme] .empty-courses-state,
+body[data-theme] .empty-list-msg {
+  background: var(--h-surface);
+  border-color: var(--h-border-strong);
+  color: var(--h-text-sub);
+}
+
+
+/* ==========================================================================
+   12. 모바일 앱 스타일 최적화 (≤ 720px: 가로 스와이프 추천 카드 + 슬림 날씨 바)
+   ========================================================================== */
+@media (max-width: 720px) {
+  .hero-context-section {
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+
+  /* 1) 슬림 날씨 바 */
+  .weather-card {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+
+  .weather-icon-box {
+    width: 42px;
+    height: 42px;
+    font-size: 22px;
+    border-radius: 10px;
+  }
+
+  .weather-temp-row {
+    margin-bottom: 0;
+  }
+
+  .weather-temp-row strong {
+    font-size: 20px;
+  }
+
+  .weather-desc {
+    display: none;
+  }
+
+  .weather-footer {
+    padding-top: 8px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  /* 2) 필터 패널 컴팩트화 */
+  .filter-panel {
+    padding: 12px 14px;
+    gap: 10px;
+  }
+
+  .filter-sub,
+  .courses-section .sub-desc {
+    display: none;
+  }
+
+  .courses-section {
+    margin-bottom: 20px;
+  }
+
+  .courses-section .section-header-row {
+    margin-bottom: 10px;
+  }
+
+  /* 3) 추천 코스 6선 → 옆으로 넘기는 가로 스와이프 1줄 캐러셀 */
+  #topCourseGrid.card-grid {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 10px;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    padding: 2px 2px 8px;
+    scrollbar-width: none;
+  }
+
+  #topCourseGrid.card-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  #topCourseGrid .course-card {
+    flex: 0 0 78%;
+    max-width: 285px;
+    scroll-snap-align: start;
+  }
+
+  #topCourseGrid .card-banner {
+    padding: 10px 12px;
+    gap: 5px;
+  }
+
+  #topCourseGrid .card-body {
+    padding: 11px 12px;
+  }
+
+  #topCourseGrid .card-body h3 {
+    font-size: 14px;
+    margin-bottom: 8px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* 모바일 카드에서 긴 설명과 중복 태그 숨김 (핵심 3줄만) */
+  #topCourseGrid .card-body p,
+  #topCourseGrid .card-tags-mini {
+    display: none;
+  }
+
+  #topCourseGrid .card-specs {
+    padding-top: 8px;
+    font-size: 11.5px;
+  }
+
+  /* 빈 상태 메시지는 전체 폭 유지 */
+  #topCourseGrid .empty-courses-state {
+    flex: 0 0 100%;
+    padding: 22px 14px;
+    font-size: 12px;
   }
 }
