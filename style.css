@@ -3223,6 +3223,27 @@ body[data-theme] .toast-msg {
   font-size: 12px;
 }
 
+body[data-theme] .form-group label,
+body[data-theme] .checkbox-label,
+body[data-theme] .modal-header h3 {
+  color: var(--h-text);
+}
+
+body[data-theme] .modal-header,
+body[data-theme] .modal-footer {
+  border-color: var(--h-border);
+}
+
+body[data-theme] .draft-spot-chip {
+  background: var(--h-gold-soft);
+  color: var(--h-gold);
+  border-color: rgba(184, 146, 74, 0.35);
+}
+
+body[data-theme] .btn-close-modal {
+  color: var(--h-text-sub);
+}
+
 body[data-theme] .empty-courses-state,
 body[data-theme] .empty-list-msg {
   background: var(--h-surface);

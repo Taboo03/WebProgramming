@@ -340,7 +340,7 @@
       <!-- 반경 필터 & 정렬 & 검색 바 -->
       <div class="feed-controls-bar">
         <div class="feed-radius-group">
-          <span class="feed-origin-label" id="feedOriginLabel">📍 기준: 목포대학교 도림캠퍼스 정문</span>
+          <span class="feed-origin-label" id="feedOriginLabel">기준: 현재 위치</span>
           <div class="radius-chips" id="radiusChips">
             <button type="button" class="radius-btn active" data-radius="0" onclick="setFeedRadius(0)">전체 반경</button>
             <button type="button" class="radius-btn" data-radius="10" onclick="setFeedRadius(10)">10km 이내</button>
@@ -378,10 +378,10 @@
   <!-- 6. 심플 푸터 -->
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>🛞 <strong>DriveWave LOOP</strong> — 전국 어디서나 무정차 순환 드라이브 가이드</span>
+      <span><strong>DriveWave</strong> — 전국 어디서나 무정차 순환 드라이브 가이드</span>
       <span class="footer-note">
-        <span id="backendStatusLabel">Flask + SQLite3 연동</span> •
-        <a href="/admin" style="color:#64748b; text-decoration:none;">관리자</a>
+        <span id="backendStatusLabel">Flask + SQLite3 연동</span> ·
+        <a href="/admin" style="color:inherit; text-decoration:none;">관리자</a>
       </span>
     </div>
   </footer>
@@ -390,7 +390,7 @@
   <div class="modal-backdrop" id="shareModal" style="display: none;" onclick="handleBackdropClick(event)">
     <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-header">
-        <h3 id="modalTitle">💾 내 경로를 주변 피드에 공유하기</h3>
+        <h3 id="modalTitle">내 경로 피드에 공유하기</h3>
         <button type="button" class="btn-close-modal" onclick="closeShareModal()">✕</button>
       </div>
 
@@ -403,33 +403,33 @@
         <div class="form-grid-3">
           <div class="form-group">
             <label for="shareAuthor">닉네임 *</label>
-            <input type="text" id="shareAuthor" placeholder="예: 컴공22" maxlength="16" required />
+            <input type="text" id="shareAuthor" placeholder="예: 밤바리러" maxlength="16" required />
           </div>
           <div class="form-group">
             <label for="shareDeletePin">삭제 비밀번호 (선택)</label>
             <input type="password" id="shareDeletePin" placeholder="4자리 (본인 삭제용)" maxlength="8" />
           </div>
           <div class="form-group">
-            <label for="shareConditionTag">도로 컨디션 태그 *</label>
+            <label for="shareConditionTag">도로 컨디션 *</label>
             <select id="shareConditionTag">
-              <option value="✨ 노면 좋음">✨ 노면 좋음</option>
-              <option value="🌅 노을 맛집">🌅 노을 맛집</option>
-              <option value="🌙 야경 최고">🌙 야경 최고</option>
-              <option value="🔰 초보 무난">🔰 초보 무난</option>
-              <option value="🌫️ 안개 주의">🌫️ 안개 주의</option>
-              <option value="🚧 공사·단속 주의">🚧 공사·단속 주의</option>
+              <option value="노면 좋음">노면 좋음</option>
+              <option value="야경 추천">야경 추천</option>
+              <option value="초보 무난">초보 무난</option>
+              <option value="노을 명소">노을 명소</option>
+              <option value="안개 주의">안개 주의</option>
+              <option value="공사·단속 주의">공사·단속 주의</option>
             </select>
           </div>
         </div>
 
         <div class="form-group">
           <label for="shareCourseTitle">코스 이름 *</label>
-          <input type="text" id="shareCourseTitle" placeholder="예: 목포대-톱머리-회산백련지 힐링 순환 루프" maxlength="60" required />
+          <input type="text" id="shareCourseTitle" placeholder="예: 한강공원-남산-DT 야간 순환 루프" maxlength="60" required />
         </div>
 
         <div class="form-group">
           <label for="shareCourseReview">다녀온 후기 / 추천 이유 *</label>
-          <textarea id="shareCourseReview" rows="3" placeholder="예: 밤에 차 거의 없고 가로등 적당해서 머리 식히기 딱 좋아요!" maxlength="200"
+          <textarea id="shareCourseReview" rows="3" placeholder="예: 밤에 차 거의 없고 가로등이 잘 되어 있어 머리 식히기 좋아요." maxlength="200"
             required></textarea>
         </div>
 
@@ -437,9 +437,10 @@
           <div class="form-group">
             <label for="shareCourseTheme">테마 *</label>
             <select id="shareCourseTheme">
-              <option value="sea">🌊 바다·노을</option>
-              <option value="night">🌙 야경</option>
-              <option value="straight">🛣️ 무신호·직선</option>
+              <option value="sea">전망·자연</option>
+              <option value="night">야경·교량</option>
+              <option value="dt">드라이브스루(DT)</option>
+              <option value="straight">직선·여유</option>
             </select>
           </div>
           <div class="form-group">
@@ -455,11 +456,11 @@
         <div class="form-check-row">
           <label class="checkbox-label">
             <input type="checkbox" id="shareCourseBeginner" checked />
-            🔰 초보 운전자도 무난해요
+            초보 운전자도 무난해요
           </label>
           <label class="checkbox-label">
             <input type="checkbox" id="shareCourseLowSignals" checked />
-            🚦 신호등·방지턱이 적어요
+            신호등·방지턱이 적어요
           </label>
         </div>
 

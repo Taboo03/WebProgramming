@@ -2307,7 +2307,7 @@ function loadMoreFeed() {
 }
 
 function renderUserFeed() {
-  document.getElementById('feedOriginLabel').textContent = `📍 기준: ${originPoint.name}`;
+  document.getElementById('feedOriginLabel').textContent = `기준: ${originPoint.name}`;
 
   const query = (document.getElementById('feedSearchInput')?.value || '').trim().toLowerCase();
   const sortBy = document.getElementById('feedSortSelect')?.value || 'likes';
@@ -2361,20 +2361,20 @@ function renderUserFeed() {
       <article class="feed-card ${isActive ? 'active-on-map' : ''}">
         <div class="feed-card-top">
           <div class="feed-author-meta">
-            <span class="feed-author">👤 ${escapeHtml(p.author)}</span>
+            <span class="feed-author">${escapeHtml(p.author)}</span>
             <span class="review-tag-badge">${escapeHtml(p.conditionTag)}</span>
             <span class="feed-time">${escapeHtml(p.createdAtLabel || '방금 전')}</span>
           </div>
-          <span class="feed-dist-badge">📍 내 위치에서 ${p.distFromOrigin}km</span>
+          <span class="feed-dist-badge">여기서 ${p.distFromOrigin}km</span>
         </div>
 
         <div class="feed-title-row">
           <h3>${escapeHtml(p.title)}</h3>
-          <span class="feed-stats-inline">⏱️ 약 ${p.durationMin}분 • 🛣️ ${p.distanceKm}km</span>
+          <span class="feed-stats-inline">약 ${p.durationMin}분 · ${p.distanceKm}km</span>
         </div>
 
         <div class="feed-route-strip">
-          출발 ➔ ${escapeHtml(wpChain)} ➔ 원점 복귀
+          출발 → ${escapeHtml(wpChain)} → 원점 복귀
         </div>
 
         <p class="feed-review-body">${escapeHtml(p.review)}</p>
@@ -2382,19 +2382,19 @@ function renderUserFeed() {
         <div class="feed-card-actions">
           <div class="feed-action-left">
             <button type="button" class="btn-feed-action ${isLiked ? 'liked' : ''}" onclick="toggleCourseLike('${p.id}')">
-              ❤️ 추천 ${p.likes}
+              ♥ ${p.likes}
             </button>
             <button type="button" class="btn-feed-action" onclick="toggleFeedComments('${p.id}')">
-              💬 댓글 ${comments.length}
+              댓글 ${comments.length}
             </button>
             ${useServerApi && p.hasDeletePin !== false ? `
               <button type="button" class="btn-feed-action" onclick="deleteFeedPostWithPin('${p.id}')" title="작성 시 입력한 비밀번호로 삭제">
-                🗑️ 삭제
+                삭제
               </button>
             ` : ''}
           </div>
           <button type="button" class="btn-load-route" onclick="selectCourseById('${p.id}', true)">
-            🗺️ 지도에 불러오기
+            지도에 불러오기
           </button>
         </div>
 
@@ -2599,9 +2599,10 @@ async function handleCourseShareSubmit(e) {
   const lowSignals = document.getElementById('shareCourseLowSignals').checked;
 
   const themeLabels = {
-    sea: '#바다·노을 🌊',
-    night: '#야경·밤바리 🌉',
-    straight: '#무신호·직선 🏎️'
+    sea: '#전망·자연',
+    night: '#야경·교량',
+    dt: '#드라이브스루',
+    straight: '#직선·여유'
   };
 
   let createdPost = null;

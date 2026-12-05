@@ -442,11 +442,12 @@ def create_feed_post(payload: Dict[str, Any]) -> Dict[str, Any]:
     post_id = f"feed_{now_ms}"
     theme = payload.get("theme", "sea")
     theme_labels = {
-        "sea": "#바다·노을 🌊",
-        "night": "#야경·밤바리 🌉",
-        "straight": "#무신호·직선 🏎️",
+        "sea": "#전망·자연",
+        "night": "#야경·교량",
+        "dt": "#드라이브스루",
+        "straight": "#직선·여유",
     }
-    theme_label = theme_labels.get(theme, "#유저추천 🙋")
+    theme_label = theme_labels.get(theme, "#유저추천")
     pin_hash = hash_pin(payload.get("deletePin", ""))
 
     with get_conn() as conn:
