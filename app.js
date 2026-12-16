@@ -252,14 +252,59 @@ let originPoint = {
 let leafletMap = null;
 let routeLayerGroup = null;
 let spotLayerGroup = null;
+let facilityLayerGroup = null;
 let activeNearbySpots = structuredClone(NEARBY_SPOTS);
+let nearbyParkingSpots = [];
+let nearbyRestroomSpots = [];
+let showParkingOnMap = false;
+let showRestroomOnMap = false;
+let facilityCache = { parkingKey: '', restroomKey: '' };
+let isLoadingFacility = { parking: false, restroom: false };
+let facilityRequestSeq = { parking: 0, restroom: 0 };
 let spotSearchRadiusM = 15000;
 let dynamicLocalCourses = [];
 let isLoadingLocalCourses = false;
+const KAKAO_NAVI_PROXY_URL = 'https://drivewave-navi.hyc1129hyc-aac.workers.dev/directions';
+const KAKAO_JS_APP_KEY = '0a2dbf973c9bbccc1394942173826fc4';
+
 let currentOsrmStats = null;
+let currentOsrmQuality = null;
+let currentSnappedWaypoints = [];
+let allowOsrmAutoRepair = false;
+let osrmRejectedSpotNames = new Set();
+let avoidTollRoads = true;
+const kakaoRouteCache = new Map();
+let courseSyncSeq = 0;
 let osrmRequestSeq = 0;
 let overpassRequestSeq = 0;
 let kakaoServicesPromise = null;
+
+function ensureKakaoJsSdk() {
+  if (typeof window.Kakao === 'undefined') return null;
+  try {
+    if (!window.Kakao.isInitialized()) {
+      window.Kakao.init(KAKAO_JS_APP_KEY);
+    }
+    return window.Kakao;
+  } catch {
+    return null;
+  }
+}
+
+function toggleAvoidTollRoads(checked) {
+  avoidTollRoads = Boolean(checked);
+  currentOsrmStats = null;
+  currentOsrmQuality = null;
+  currentSnappedWaypoints = [];
+  refreshAllViews();
+  const visibleCourses = dynamicLocalCourses.length > 0 ? dynamicLocalCourses : store.officialCourses;
+  syncRecommendedCoursesWithKakao(visibleCourses);
+  showToast(
+    avoidTollRoads
+      ? '무료도로 우선(고속도로·톨비 제외) 모드로 실시간 경로를 다시 계산합니다.'
+      : '고속도로 포함 최단/추천 모드로 실시간 경로를 다시 계산합니다.'
+  );
+}
 
 function ensureKakaoServices() {
   if (typeof window.kakao === 'undefined' || !window.kakao.maps) {
@@ -743,12 +788,20 @@ function renderTop4Courses() {
     const isLiked = store.likedIds.includes(c.id);
     const isSelected = !isBlankCustomMode && currentCourse && currentCourse.id === c.id;
 
+    const timePrefix = c.isRealtimeSynced ? '실시간 ' : '약 ';
+    const tollTag =
+      c.isRealtimeSynced && c.tollWon != null
+        ? c.tollWon === 0
+          ? `<span class="card-toll-badge">통행료 0원</span>`
+          : `<span class="card-toll-badge has-toll">톨비 ${c.tollWon.toLocaleString()}원</span>`
+        : '';
+
     return `
       <article class="course-card ${isSelected ? 'selected' : ''}" data-id="${c.id}" onclick="selectCourseById('${c.id}', true)">
         <div class="card-banner">
           <div class="card-top-badges">
             <span class="badge-theme">0${idx + 1} · ${escapeHtml(c.themeLabel.replace(/[^\uAC00-\uD7A3a-zA-Z0-9#·+\s]/g, '').trim())}</span>
-            <span class="badge-loop">약 ${c.durationMin}분</span>
+            <span class="badge-loop">${timePrefix}${c.durationMin}분</span>
           </div>
           <div class="card-loop-graphic">
             ${escapeHtml(originShort)} → ${escapeHtml(wpNames)} → ${escapeHtml(originShort)}
@@ -762,9 +815,10 @@ function renderTop4Courses() {
           </div>
           <div class="card-specs">
             <div class="card-spec-left">
-              <span>약 ${c.durationMin}분</span>
+              <span>${timePrefix}${c.durationMin}분</span>
               <span>·</span>
               <span>${c.distanceKm}km</span>
+              ${tollTag}
             </div>
             <div class="card-spec-right">
               ${c.isDynamic
@@ -795,6 +849,7 @@ function rerollRecommendedCourses() {
     dynamicLocalCourses.forEach((c, i) => { c.likes = 85 - i * 2; });
   }
   renderTop4Courses();
+  syncRecommendedCoursesWithKakao(dynamicLocalCourses);
   if (dynamicLocalCourses.length > 0) {
     selectCourseById(dynamicLocalCourses[0].id, false);
   }
@@ -831,6 +886,10 @@ function selectCourseById(courseId, shouldScroll = false) {
   activeWaypoints = structuredClone(found.waypoints);
   isRouteModified = false;
   currentOsrmStats = null;
+  currentOsrmQuality = null;
+  currentSnappedWaypoints = [];
+  // 동적 자동 생성 코스는 OSRM 실제 도로 검증 후 진입 불가 경유지가 있으면 1회 자동 교체 허용
+  allowOsrmAutoRepair = Boolean(found.isDynamic);
 
   refreshAllViews();
 
@@ -843,6 +902,10 @@ function startBlankCustomRoute() {
   isBlankCustomMode = true;
   activeWaypoints = [];
   isRouteModified = true;
+  currentOsrmStats = null;
+  currentOsrmQuality = null;
+  currentSnappedWaypoints = [];
+  allowOsrmAutoRepair = false;
 
   refreshAllViews();
   document.getElementById('loop-planner').scrollIntoView({ behavior: 'smooth' });
@@ -856,6 +919,10 @@ function resetEditedRoute() {
   }
   activeWaypoints = structuredClone(currentCourse.waypoints);
   isRouteModified = false;
+  currentOsrmStats = null;
+  currentOsrmQuality = null;
+  currentSnappedWaypoints = [];
+  allowOsrmAutoRepair = false;
   refreshAllViews();
   showToast('원래 경로로 복구했습니다.');
 }
@@ -863,12 +930,20 @@ function resetEditedRoute() {
 function clearWaypointsOnly() {
   activeWaypoints = [];
   isRouteModified = true;
+  currentOsrmStats = null;
+  currentOsrmQuality = null;
+  currentSnappedWaypoints = [];
+  allowOsrmAutoRepair = false;
   refreshAllViews();
   showToast('경유지를 비웠습니다. 주변 명소를 클릭해 새로 추가해 보세요!');
 }
 
 function addSpotToRoute(spotId) {
-  const spot = activeNearbySpots.find(s => s.id === spotId) || NEARBY_SPOTS.find(s => s.id === spotId);
+  const spot =
+    activeNearbySpots.find(s => s.id === spotId) ||
+    nearbyParkingSpots.find(s => s.id === spotId) ||
+    nearbyRestroomSpots.find(s => s.id === spotId) ||
+    NEARBY_SPOTS.find(s => s.id === spotId);
   if (!spot) return;
 
   const existingIdx = activeWaypoints.findIndex(w => w.name === spot.name);
@@ -911,6 +986,9 @@ function removeWaypoint(index) {
 
 function markRouteModified() {
   currentOsrmStats = null;
+  currentOsrmQuality = null;
+  currentSnappedWaypoints = [];
+  allowOsrmAutoRepair = false;
   if (isBlankCustomMode) {
     isRouteModified = true;
   } else {
@@ -990,9 +1068,21 @@ function renderPlannerDetail() {
     chipEl.textContent = `📍 ${currentCourse.title}`;
   }
 
-  metaEl.textContent = activeWaypoints.length > 0
-    ? `예상 약 ${stats.durationMin}분 • ${stats.distanceKm}km`
-    : '경유지 없음';
+  if (activeWaypoints.length === 0) {
+    metaEl.textContent = '경유지 없음';
+  } else if (stats.isRealRoad && stats.source === 'kakao') {
+    const tollSuffix =
+      stats.tollWon === 0
+        ? ' · 통행료 0원'
+        : stats.tollWon != null
+          ? ` · 톨비 ${stats.tollWon.toLocaleString()}원`
+          : '';
+    metaEl.textContent = `카카오 실시간 ${stats.durationMin}분 • ${stats.distanceKm}km${tollSuffix}`;
+  } else if (stats.isRealRoad) {
+    metaEl.textContent = `실제 도로 ${stats.durationMin}분 • ${stats.distanceKm}km`;
+  } else {
+    metaEl.textContent = `예상 약 ${stats.durationMin}분 • ${stats.distanceKm}km`;
+  }
 
   document.getElementById('modifiedBadge').style.display = isRouteModified ? 'inline-flex' : 'none';
   document.getElementById('resetRouteBtn').style.display = isRouteModified ? 'inline-block' : 'none';
@@ -1001,6 +1091,7 @@ function renderPlannerDetail() {
   if (originDisplay) originDisplay.textContent = originPoint.name;
   renderRecentOrigins();
 
+  renderRouteQualityStrip();
   renderTimeline(activeWaypoints);
   renderSegmentQuickLinks(activeWaypoints);
   updateShareLinkPreview();
@@ -1056,37 +1147,91 @@ function renderTimeline(waypoints) {
   listEl.innerHTML = html;
 }
 
+// 방위각(deg, -180~180) 및 두 방위각 사이의 최소 각도 차(0~180)
+function getBearingDeg(origin, pt) {
+  return (Math.atan2(pt.lat - origin.lat, pt.lng - origin.lng) * 180) / Math.PI;
+}
+
+function getAngularDiffDeg(a, b) {
+  let diff = Math.abs(a - b) % 360;
+  return diff > 180 ? 360 - diff : diff;
+}
+
+// 드라이브 적합도 점수 우선 정렬 (shuffle=true면 점수 가중치 랜덤으로 고득점 스팟 유지)
+function rankDriveSpots(list, shuffle = false) {
+  const arr = [...list];
+  if (!shuffle) {
+    return arr.sort((a, b) => {
+      const sa = a.driveScore ?? 70;
+      const sb = b.driveScore ?? 70;
+      if (Math.abs(sb - sa) >= 8) return sb - sa;
+      return (a.distKm ?? 0) - (b.distKm ?? 0);
+    });
+  }
+  const scored = arr.map(item => ({
+    item,
+    weight: (item.driveScore ?? 70) + Math.random() * 28
+  }));
+  scored.sort((a, b) => b.weight - a.weight);
+  return scored.map(x => x.item);
+}
+
 // ============================================================================
-// 주변 명소 실시간 탐색 + 해당 지역 추천 코스 TOP 4 자동 생성 (Overpass API)
+// 주변 명소 실시간 탐색 + 해당 지역 추천 코스 TOP 6 자동 생성 (점수 + 방위각 분산)
 // ============================================================================
 function buildDynamicCoursesForLocation(origin, spots, shuffle = false, targetFilter = 'all') {
   if (!spots || spots.length === 0) return [];
   const shortOrigin = origin.name.split(' ')[0].replace(/\(.*\)/, '').trim() || '내 위치';
-  // 자동 추천에는 산·계곡 등을 제외하고 큰 도로/공원/수변/대교/DT 스팟만 우선 사용!
-  const roadOnly = spots.filter(s => s.roadFriendly !== false);
-  const baseSpots = roadOnly.length >= 2 ? roadOnly : spots;
-  const workingSpots = shuffle ? [...baseSpots].sort(() => Math.random() - 0.5) : baseSpots;
+  // 자동 추천에는 산·계곡·도로명 없는 지번 스팟·OSRM 거절 스팟을 제외하고 큰 도로/공원/수변/대교/DT 스팟만 우선 사용!
+  const roadOnly = spots.filter(
+    s => s.roadFriendly !== false && !osrmRejectedSpotNames.has(s.name) && (s.driveScore ?? 70) >= 52
+  );
+  const baseSpots = roadOnly.length >= 2 ? roadOnly : spots.filter(s => s.roadFriendly !== false);
+  const workingSpots = rankDriveSpots(baseSpots.length >= 2 ? baseSpots : spots, shuffle);
 
   function pickLoopWaypoints(preferredList, fallbackList, count, minDistKm = 0.8, maxDistKm = 20) {
     const picked = [];
-    const pref = shuffle ? [...preferredList].sort(() => Math.random() - 0.5) : preferredList;
-    const fb = shuffle ? [...fallbackList].sort(() => Math.random() - 0.5) : fallbackList;
-    const candidates = [...pref, ...fb].filter(s => s.distKm >= minDistKm && s.distKm <= maxDistKm);
+    const pref = rankDriveSpots(preferredList, shuffle);
+    const fb = rankDriveSpots(fallbackList, shuffle);
+    const seenCand = new Set();
+    const merged = [...pref, ...fb].filter(s => {
+      if (!s || seenCand.has(s.name)) return false;
+      seenCand.add(s.name);
+      return true;
+    });
+    const candidates = merged.filter(s => s.distKm >= minDistKm && s.distKm <= maxDistKm);
     const pool = candidates.length > 0 ? candidates : workingSpots;
 
+    const minGapKm = count >= 4 ? 1.8 : 1.2;
+    const minAngleDeg = count >= 4 ? 32 : 42;
+
+    // 1차 패스: 거리 간격 + 방위각 분산(한 방향 쏠림 방지) 모두 충족하는 고득점 스팟 선택
     for (const sp of pool) {
       if (picked.length >= count) break;
       if (picked.some(p => p.name === sp.name)) continue;
-      if (picked.some(p => haversineKm(p.lat, p.lng, sp.lat, sp.lng) < 0.8)) continue;
+      if (picked.some(p => haversineKm(p.lat, p.lng, sp.lat, sp.lng) < minGapKm)) continue;
+      const bNew = getBearingDeg(origin, sp);
+      if (picked.some(p => getAngularDiffDeg(getBearingDeg(origin, p), bNew) < minAngleDeg)) continue;
       picked.push(sp);
     }
-    if (picked.length === 0 && workingSpots.length > 0) picked.push(workingSpots[0]);
 
-    picked.sort((a, b) => {
-      const angA = Math.atan2(a.lat - origin.lat, a.lng - origin.lng);
-      const angB = Math.atan2(b.lat - origin.lat, b.lng - origin.lng);
-      return angA - angB;
-    });
+    // 2차 패스: 방위각 조건 완화 (스팟 수가 적은 지역 대응)
+    if (picked.length < count) {
+      for (const sp of pool) {
+        if (picked.length >= count) break;
+        if (picked.some(p => p.name === sp.name)) continue;
+        if (picked.some(p => haversineKm(p.lat, p.lng, sp.lat, sp.lng) < 0.9)) continue;
+        picked.push(sp);
+      }
+    }
+
+    // 3차 패스: 최소 1곳 보장 (단독 경유지일 경우 대교 한가운데 유턴 방지)
+    if (picked.length === 0 && workingSpots.length > 0) {
+      const nonBridge = workingSpots.find(s => !/대교$/.test(s.name));
+      picked.push(nonBridge || workingSpots[0]);
+    }
+
+    picked.sort((a, b) => getBearingDeg(origin, a) - getBearingDeg(origin, b));
     return picked;
   }
 
@@ -1118,6 +1263,7 @@ function buildDynamicCoursesForLocation(origin, spots, shuffle = false, targetFi
         name: s.name,
         lat: s.lat,
         lng: s.lng,
+        driveScore: s.driveScore ?? 75,
         desc: `${s.desc} (원점에서 ${s.distKm}km)`
       }))
     };
@@ -1321,6 +1467,49 @@ async function fetchBackupSpotsFromNominatim(origin) {
   });
 }
 
+// 스팟 드라이브 적합도 점수 계산 (0~100점) — 경관 티어 + 카카오 도로명 주소 등급 분석
+function computeDriveSpotScore(name, catDetail, roadAddress, forcedCat) {
+  const combined = `${name} ${catDetail}`;
+  const isNaturalRoadFree = /대교|교량|해수욕장|해변|방조제|해안도로|스카이웨이/.test(combined);
+
+  let score = 50;
+  if (/해안도로|드라이브|스카이웨이|방조제|해수욕장|해변|대교|호수공원|수변공원|한강공원|전망대|전망타워/.test(combined)) {
+    score = 90;
+  } else if (
+    forcedCat === 'rest' ||
+    /도시근린공원|근린공원|생태공원|체육공원|시민공원|테마공원|광장|항구|포구|선착장|강변|호수|저수지|타워|해안/.test(combined)
+  ) {
+    score = 76;
+  } else if (/공원/.test(combined)) {
+    score = 68;
+  }
+
+  let roadTier = 'normal';
+  const addr = (roadAddress || '').trim();
+  if (!addr) {
+    if (!isNaturalRoadFree) {
+      score -= 22;
+      roadTier = 'unaddressed';
+    } else {
+      roadTier = 'arterial';
+    }
+  } else if (/[가-힣0-9]+대로(\s|$|\d)/.test(addr)) {
+    score += 12;
+    roadTier = 'arterial';
+  } else if (/[가-힣0-9]+(안길|번길|길)(\s|$|\d)/.test(addr)) {
+    score -= 14;
+    roadTier = 'alley';
+  } else if (/[가-힣0-9]+로(\s|$|\d)/.test(addr)) {
+    score += 6;
+    roadTier = 'main';
+  }
+
+  return {
+    driveScore: Math.max(0, Math.min(100, score)),
+    roadTier
+  };
+}
+
 async function fetchNearbySpotsFromKakao(origin) {
   const kakaoSvc = await ensureKakaoServices();
   if (!kakaoSvc) return null;
@@ -1338,65 +1527,84 @@ async function fetchNearbySpotsFromKakao(origin) {
     sort: window.kakao.maps.services.SortBy.DISTANCE
   };
 
-  // 병렬 조회: 공식 관광명소(AT4) + 드라이브 특화(호수공원·대교·드라이브) + 드라이브스루(DT)
-  const [attractions, lakes, bridges, driveSpots, dtKeyword1, dtKeyword2] = await Promise.all([
+  // 병렬 조회: 공식 관광명소(AT4) + 드라이브 특화(호수·수변·전망대·대교·드라이브) + 드라이브스루(DT)
+  const [attractions, lakes, riverside, viewpoints, bridges, driveSpots, dtKeyword1, dtKeyword2] = await Promise.all([
     kakaoCategorySearch(kakaoSvc.places, 'AT4', { ...accOpts, size: 15 }),
     kakaoKeywordSearch(kakaoSvc.places, '호수공원', { ...accOpts, size: 8 }),
+    kakaoKeywordSearch(kakaoSvc.places, '수변공원', { ...accOpts, size: 8 }),
+    kakaoKeywordSearch(kakaoSvc.places, '전망대', { ...accOpts, size: 8 }),
     kakaoKeywordSearch(kakaoSvc.places, '대교', { ...accOpts, size: 8 }),
     kakaoKeywordSearch(kakaoSvc.places, '드라이브', { ...accOpts, size: 8 }),
     kakaoKeywordSearch(kakaoSvc.places, '드라이브스루', { ...distOpts, size: 10 }),
     kakaoKeywordSearch(kakaoSvc.places, 'DT점', { ...distOpts, size: 10 })
   ]);
 
-  // 시골길·등산로·좁은 골목·유적 비석 등 차로 들어가기 애매한 장소 자동 제외
-  const RURAL_EXCLUDE_RE =
-    /등산로|산책로|둘레길|탐방로|고인돌|비석|비각|서원|향교|고택|사찰|암자|유허비|선정비|공덕비|기념비|효자|열녀|왕릉|분묘|묘역|약수터|동굴|봉수대|마을회관|경로당|체험마을|어린이공원|놀이터|배수지/;
+  // 1단계 하드 차단: 농원·법인·실내시설·종교·유적·도보전용·골목 시설 원천 제외
+  const NOISE_EXCLUDE_RE =
+    /농업회사법인|주식회사|\(주\)|영농조합|관광농원|농원|농장|목장|화원|체험마을|체험관|체험장|펜션|리조트|풀빌라|글램핑|모텔|호텔|게스트하우스|키즈카페|키즈파크|실내놀이터|어린이공원|놀이터|배수지|마을회관|경로당|부동산|학원|눈높이|세차장|정비소|주유소|등산로|산책로|둘레길|탐방로|고인돌|비석|비각|서원|향교|고택|사찰|암자|성당|교회|기도원|유허비|선정비|공덕비|기념비|효자|열녀|왕릉|분묘|묘역|약수터|동굴|봉수대|박물관|미술관|전시관|기념관|과학관|도서관|문화원|향토관|문학관|아트센터|테마파크|놀이공원|동물원|아쿠아리움|민속촌|전통시장|재래시장/;
+
+  // AT4(관광명소) 세부 분류 화이트리스트: 차창 밖 뷰가 나오는 야외·도로·수변·해안·공원 계열만 추천 허용
+  const AT4_DRIVE_WHITELIST_RE =
+    /공원|호수|수변|강변|해수욕장|해변|해안|항구|포구|선착장|전망대|타워|대교|교량|방조제|저수지|광장|드라이브|스카이웨이|유원지|섬|등대/;
 
   const seen = new Set();
   const list = [];
 
   // 산·계곡·폭포·휴양림 등은 아래 스팟 목록에는 표시하되, 상단 자동 추천에서는 제외 (roadFriendly: false)
-  const MOUNTAIN_VALLEY_RE = /계곡|폭포|봉$|고개|캠핑장|야영장|휴양림|수목원|산$|산\s/;
-  const DRIVE_ALLOW_RE = /공원|호수|대교|광장|해변|해수욕장|해안|타워|전망|DT|드라이브/;
+  const MOUNTAIN_VALLEY_RE = /계곡|폭포|봉$|고개|캠핑장|야영장|휴양림|수목원|식물원|산$|산\s/;
+  const DRIVE_ALLOW_RE = /공원|호수|수변|대교|광장|해변|해수욕장|해안|타워|전망|방조제|DT|드라이브/;
 
-  function pushItem(item, forcedCat, forcedDesc) {
+  function pushItem(item, forcedCat, forcedDesc, isFromBroadAT4 = false) {
     const name = (item.place_name || '').trim();
     const lat = parseFloat(item.y);
     const lng = parseFloat(item.x);
     if (!name || Number.isNaN(lat) || Number.isNaN(lng) || seen.has(name)) return;
-    if (forcedCat !== 'rest' && RURAL_EXCLUDE_RE.test(name + ' ' + (item.category_name || ''))) return;
+
+    const catDetail = item.category_name || '';
+    const roadAddress = (item.road_address_name || '').trim();
+    if (forcedCat !== 'rest' && NOISE_EXCLUDE_RE.test(name + ' ' + catDetail)) return;
+
+    // 광범위한 AT4 결과는 야외·경관 화이트리스트 통과 시에만 채택 (관광농원·사설시설 차단)
+    if (isFromBroadAT4 && !AT4_DRIVE_WHITELIST_RE.test(name + ' ' + catDetail)) return;
 
     let cat = forcedCat;
     let desc = forcedDesc;
-    const catDetail = item.category_name || '';
 
     if (!cat) {
-      if (/해수욕장|해변|바다|항구|해안|섬|강변/.test(name + ' ' + catDetail)) {
+      if (/해수욕장|해변|바다|항구|포구|해안|섬|강변|방조제/.test(name + ' ' + catDetail)) {
         cat = 'sea';
         desc = '바다·수변 드라이브 뷰포인트';
-      } else if (/대교|교량|호수|공원|광장|야경|타워/.test(name + ' ' + catDetail)) {
+      } else if (/대교|교량|호수|수변|공원|광장|야경|타워/.test(name + ' ' + catDetail)) {
         cat = 'night';
         desc = '야경·수변·교량 드라이브 명소';
       } else {
         cat = 'sight';
-        desc = (catDetail.split('>').pop() || '추천 관광명소').trim();
+        desc = (catDetail.split('>').pop() || '추천 전망 명소').trim();
       }
     }
+
+    const { driveScore, roadTier } = computeDriveSpotScore(name, catDetail, roadAddress, cat);
 
     const isMountainOrValley =
       forcedCat !== 'rest' &&
       !DRIVE_ALLOW_RE.test(name) &&
       MOUNTAIN_VALLEY_RE.test(name + ' ' + catDetail);
 
+    // 도로명 주소도 없고(지번 전용) 점수마저 낮은 곳, 혹은 산·계곡은 자동 추천 제외
+    const isRoadFriendly = !isMountainOrValley && !(roadTier === 'unaddressed' && driveScore < 58);
+
     seen.add(name);
     list.push({
       id: `kakao_${item.id || list.length}`,
       name,
       cat,
-      roadFriendly: !isMountainOrValley,
+      driveScore,
+      roadTier,
+      roadAddress,
+      roadFriendly: isRoadFriendly,
       lat: parseFloat(lat.toFixed(5)),
       lng: parseFloat(lng.toFixed(5)),
-      desc: item.road_address_name ? `${desc} • ${item.road_address_name}` : desc
+      desc: roadAddress ? `${desc} • ${roadAddress}` : desc
     });
   }
 
@@ -1406,7 +1614,7 @@ async function fetchNearbySpotsFromKakao(origin) {
     const isFoodOrCafe = item.category_group_code === 'CE7' || item.category_group_code === 'FD6';
     const hasDtName = /DT점|(?<![A-Za-z])DT(?![A-Za-z])|드라이브\s*스루|맥드라이브/i.test(nm);
     if (isFoodOrCafe && hasDtName) {
-      pushItem(item, 'rest', '🚗 차에서 안 내리고 픽업 (드라이브스루)');
+      pushItem(item, 'rest', '차에서 안 내리고 픽업 (드라이브스루)');
     }
   });
 
@@ -1415,34 +1623,46 @@ async function fetchNearbySpotsFromKakao(origin) {
     const nm = item.place_name || '';
     const catName = item.category_name || '';
     if (/대교$/.test(nm) && /교통|도로|교량|다리|관광/.test(catName)) {
-      pushItem(item, 'night', '🌉 탁 트인 교량·야경 드라이브 구간');
+      pushItem(item, 'night', '탁 트인 교량·야경 드라이브 구간');
     }
   });
 
-  // 3) 호수공원 / 한강·수변 공원 (실제 공원/관광 카테고리만)
-  lakes.forEach(item => {
+  // 3) 호수공원 / 수변·한강 공원 (실제 공원/관광 카테고리만)
+  [...lakes, ...riverside].forEach(item => {
     const catName = item.category_name || '';
     if (item.category_group_code === 'AT4' || /공원|호수|수변|관광|명소/.test(catName)) {
-      pushItem(item, 'night', '🌊 수변·호수 도로 드라이브 명소');
+      pushItem(item, 'night', '수변·호수 도로 드라이브 명소');
     }
   });
 
-  // 4) 드라이브 명소 (모텔·세차장·학원 제외, 실제 도로/관광/전망 계열만)
+  // 4) 전망대 (도보 전용 산속 전망대 제외, 도로명 주소 있거나 관광 전망대 계열 우선)
+  viewpoints.forEach(item => {
+    const catName = item.category_name || '';
+    if (item.category_group_code === 'AT4' || /전망|타워|관광|명소|공원/.test(catName)) {
+      pushItem(item, 'sight', '탁 트인 전망 드라이브 뷰포인트');
+    }
+  });
+
+  // 5) 드라이브 명소 (모텔·세차장·학원 제외, 실제 도로/관광/전망 계열만)
   driveSpots.forEach(item => {
     const catName = item.category_name || '';
     if (item.category_group_code === 'AT4' || /관광|명소|전망|해안|도로|공원/.test(catName)) {
-      pushItem(item, 'sea', '🛣️ 검증된 드라이브 코스 명소');
+      pushItem(item, 'sea', '검증된 드라이브 코스 명소');
     }
   });
 
-  // 5) 공식 관광명소 AT4 (시골길·등산로 제외 필터 통과한 인기 명소만)
-  attractions.forEach(item => pushItem(item, null, '추천 드라이브 명소'));
+  // 6) 공식 관광명소 AT4 (화이트리스트 + 노이즈 차단 + 도로명 주소 점수 통과분만)
+  attractions.forEach(item => pushItem(item, null, '추천 드라이브 명소', true));
 
   return list;
 }
 
 async function fetchNearbySpotsForOrigin(autoSelectFirstCourse = false) {
   const reqId = ++overpassRequestSeq;
+  osrmRejectedSpotNames = new Set();
+  nearbyParkingSpots = [];
+  nearbyRestroomSpots = [];
+  facilityCache = { parkingKey: '', restroomKey: '' };
   const pill = document.getElementById('spotSourcePill');
   const sub = document.getElementById('spotSubText');
   if (pill) pill.textContent = '실시간 탐색 중...';
@@ -1576,6 +1796,7 @@ async function fetchNearbySpotsForOrigin(autoSelectFirstCourse = false) {
 
   if (!isNearMokpo) {
     dynamicLocalCourses = buildDynamicCoursesForLocation(originPoint, activeNearbySpots, false, topFilter);
+    syncRecommendedCoursesWithKakao(dynamicLocalCourses);
     if (autoSelectFirstCourse && dynamicLocalCourses.length > 0) {
       selectCourseById(dynamicLocalCourses[0].id, false);
       showToast(`✨ [${originPoint.name}] 주변 무정차 드라이브 코스 TOP ${dynamicLocalCourses.length}을 생성했습니다!`);
@@ -1583,6 +1804,7 @@ async function fetchNearbySpotsForOrigin(autoSelectFirstCourse = false) {
     }
   } else {
     dynamicLocalCourses = [];
+    syncRecommendedCoursesWithKakao(store.officialCourses);
   }
 
   renderTop4Courses();
@@ -1594,12 +1816,21 @@ function enrichSpotsWithDistance(spots) {
   return spots
     .map(s => ({
       ...s,
+      driveScore: s.driveScore ?? 84,
+      roadTier: s.roadTier || 'main',
       distKm: parseFloat(haversineKm(originPoint.lat, originPoint.lng, s.lat, s.lng).toFixed(1))
     }))
-    .sort((a, b) => a.distKm - b.distKm);
+    .sort((a, b) => {
+      // 추천 적합도가 높고 큰 도로 인접 스팟이 먼저 보이도록 정렬 (비슷한 점수면 거리순)
+      const rfDiff = (b.roadFriendly === false ? 0 : 1) - (a.roadFriendly === false ? 0 : 1);
+      if (rfDiff !== 0) return rfDiff;
+      const scoreDiff = (b.driveScore ?? 70) - (a.driveScore ?? 70);
+      if (Math.abs(scoreDiff) >= 14) return scoreDiff;
+      return a.distKm - b.distKm;
+    });
 }
 
-// 현재 위치 주변 명소를 선택한 목표 주행 시간에 맞춰 원형(방위각 순) 자동 순환 루프 생성!
+// 현재 위치 주변 명소를 선택한 목표 주행 시간에 맞춰 원형(방위각 분산 + 점수 우선) 자동 순환 루프 생성!
 async function generateAutoLoopAroundOrigin() {
   const durationVal = document.getElementById('autoLoopDurationSelect')?.value || 'any';
 
@@ -1622,29 +1853,47 @@ async function generateAutoLoopAroundOrigin() {
   }
 
   const presets = {
-    any: { count: 3, minKm: 1.5, maxKm: spotSearchRadiusM / 1000, minGap: 1.2, label: '자유 시간' },
-    '30': { count: 2, minKm: 1.0, maxKm: 7.0, minGap: 1.0, label: '약 30분' },
-    '60': { count: 3, minKm: 3.0, maxKm: 13.5, minGap: 1.8, label: '약 1시간' },
-    '90': { count: 4, minKm: 5.0, maxKm: 18.0, minGap: 2.2, label: '약 1시간 30분' },
-    '120': { count: 5, minKm: 6.0, maxKm: 20.5, minGap: 2.5, label: '약 2시간' }
+    any: { count: 3, minKm: 1.5, maxKm: spotSearchRadiusM / 1000, minGap: 1.4, minAngle: 40, label: '자유 시간' },
+    '30': { count: 2, minKm: 1.0, maxKm: 7.0, minGap: 1.2, minAngle: 45, label: '약 30분' },
+    '60': { count: 3, minKm: 3.0, maxKm: 13.5, minGap: 1.8, minAngle: 40, label: '약 1시간' },
+    '90': { count: 4, minKm: 5.0, maxKm: 18.0, minGap: 2.2, minAngle: 34, label: '약 1시간 30분' },
+    '120': { count: 5, minKm: 6.0, maxKm: 20.5, minGap: 2.5, minAngle: 28, label: '약 2시간' }
   };
   const cfg = presets[durationVal] || presets.any;
 
-  const roadCandidates = activeNearbySpots.filter(s => s.roadFriendly !== false);
-  const autoBase = roadCandidates.length >= 2 ? roadCandidates : activeNearbySpots;
-  const bandSpots = autoBase.filter(s => s.distKm >= cfg.minKm && s.distKm <= cfg.maxKm);
-  const pool = bandSpots.length >= cfg.count ? bandSpots : autoBase;
+  const roadCandidates = activeNearbySpots.filter(
+    s => s.roadFriendly !== false && !osrmRejectedSpotNames.has(s.name) && (s.driveScore ?? 70) >= 52
+  );
+  const autoBase = roadCandidates.length >= 2 ? roadCandidates : activeNearbySpots.filter(s => s.roadFriendly !== false);
+  const finalBase = autoBase.length >= 2 ? autoBase : activeNearbySpots;
+  const bandSpots = finalBase.filter(s => s.distKm >= cfg.minKm && s.distKm <= cfg.maxKm);
+  const pool = bandSpots.length >= cfg.count ? bandSpots : finalBase;
 
   const picked = [];
-  const shuffled = [...pool].sort(() => Math.random() - 0.5);
-  for (const spot of shuffled) {
+  const ranked = rankDriveSpots(pool, true);
+
+  // 1차 패스: 고득점 + 거리 간격 + 방위각 분산 충족
+  for (const spot of ranked) {
     if (picked.length >= cfg.count) break;
     const tooClose = picked.some(p => haversineKm(p.lat, p.lng, spot.lat, spot.lng) < cfg.minGap);
-    if (!tooClose) picked.push(spot);
+    if (tooClose) continue;
+    const bNew = getBearingDeg(originPoint, spot);
+    const sameDir = picked.some(p => getAngularDiffDeg(getBearingDeg(originPoint, p), bNew) < cfg.minAngle);
+    if (sameDir) continue;
+    picked.push(spot);
   }
-  // 간격 조건 때문에 덜 채워졌으면 남은 풀에서 보충
+  // 2차 패스: 방위각 완화
   if (picked.length < Math.min(cfg.count, pool.length)) {
-    for (const spot of shuffled) {
+    for (const spot of ranked) {
+      if (picked.length >= cfg.count) break;
+      if (picked.some(p => p.name === spot.name)) continue;
+      if (picked.some(p => haversineKm(p.lat, p.lng, spot.lat, spot.lng) < 1.0)) continue;
+      picked.push(spot);
+    }
+  }
+  // 3차 패스: 최소 수량 보충
+  if (picked.length < Math.min(cfg.count, pool.length)) {
+    for (const spot of ranked) {
       if (picked.length >= cfg.count) break;
       if (!picked.some(p => p.name === spot.name)) picked.push(spot);
     }
@@ -1652,23 +1901,285 @@ async function generateAutoLoopAroundOrigin() {
   if (picked.length === 0) picked.push(activeNearbySpots[0]);
 
   // 출발 원점 기준 방위각(angle) 순 정렬 → 꼬이지 않는 깔끔한 순환 루프!
-  picked.sort((a, b) => {
-    const angA = Math.atan2(a.lat - originPoint.lat, a.lng - originPoint.lng);
-    const angB = Math.atan2(b.lat - originPoint.lat, b.lng - originPoint.lng);
-    return angA - angB;
-  });
+  picked.sort((a, b) => getBearingDeg(originPoint, a) - getBearingDeg(originPoint, b));
 
   isBlankCustomMode = true;
   activeWaypoints = picked.map(s => ({
     name: s.name,
     lat: s.lat,
     lng: s.lng,
+    driveScore: s.driveScore ?? 75,
     desc: `${s.desc} (원점에서 ${s.distKm}km)`
   }));
   isRouteModified = true;
   currentOsrmStats = null;
+  currentOsrmQuality = null;
+  currentSnappedWaypoints = [];
+  allowOsrmAutoRepair = true;
   refreshAllViews();
   showToast(`✨ [${originPoint.name}] 목표 ${cfg.label} • 경유지 ${picked.length}곳 순환 루프를 생성했습니다!`);
+}
+
+// ============================================================================
+// 공영·무료 주차장(PK6) & 공중·개방 화장실 실시간 조회 (지도 토글 + 하단 탭 공용, 자동 추천과 완전 분리)
+// ============================================================================
+const PARKING_EXCLUDE_RE =
+  /아파트|오피스텔|빌라|주택|교회|성당|병원|의원|약국|은행|마트|백화점|호텔|모텔|학원|회사|공장|민영|기계식|입주자|거주자|직원전용|전용주차|월주차|유료전용/i;
+const PARKING_PUBLIC_PREFER_RE =
+  /무료|공영|공용|공원|해수욕장|해변|전망대|유원지|광장|임시|노외|노상|시영|군영|구영|환승|선착장|항구/;
+const RESTROOM_EXCLUDE_RE = /식당|카페|주점|술집|모텔|호텔|학원|부동산|병원|의원|약국|마트/i;
+
+function getFacilityContextKey() {
+  const wpKey = activeWaypoints
+    .slice(0, 3)
+    .map(w => `${Number(w.lat).toFixed(3)},${Number(w.lng).toFixed(3)}`)
+    .join('|');
+  return `${Number(originPoint.lat).toFixed(3)},${Number(originPoint.lng).toFixed(3)}::${wpKey}::${spotSearchRadiusM}`;
+}
+
+function getMinDistToRouteKm(lat, lng) {
+  let minKm = haversineKm(originPoint.lat, originPoint.lng, lat, lng);
+  activeWaypoints.forEach(w => {
+    const d = haversineKm(w.lat, w.lng, lat, lng);
+    if (d < minKm) minKm = d;
+  });
+  return parseFloat(minKm.toFixed(1));
+}
+
+async function fetchFacilitiesForContext(type, forceRefresh = false) {
+  const ctxKey = getFacilityContextKey();
+  const cacheProp = type === 'parking' ? 'parkingKey' : 'restroomKey';
+  const currentList = type === 'parking' ? nearbyParkingSpots : nearbyRestroomSpots;
+
+  if (!forceRefresh && facilityCache[cacheProp] === ctxKey && currentList.length > 0) {
+    return currentList;
+  }
+
+  const kakaoSvc = await ensureKakaoServices();
+  if (!kakaoSvc) return currentList;
+
+  const reqSeq = ++facilityRequestSeq[type];
+  isLoadingFacility[type] = true;
+  if (currentSpotCategory === type) renderNearbySpots();
+
+  const originCenter = new window.kakao.maps.LatLng(originPoint.lat, originPoint.lng);
+  const originRadius = Math.min(spotSearchRadiusM, 10000);
+  const wpCenters = activeWaypoints
+    .slice(0, 3)
+    .map(w => new window.kakao.maps.LatLng(w.lat, w.lng));
+
+  const queries = [];
+  if (type === 'parking') {
+    queries.push(
+      kakaoCategorySearch(kakaoSvc.places, 'PK6', {
+        location: originCenter,
+        radius: originRadius,
+        sort: window.kakao.maps.services.SortBy.DISTANCE,
+        size: 15
+      }),
+      kakaoKeywordSearch(kakaoSvc.places, '공영주차장', {
+        location: originCenter,
+        radius: originRadius,
+        sort: window.kakao.maps.services.SortBy.DISTANCE,
+        size: 10
+      })
+    );
+    wpCenters.forEach(center => {
+      queries.push(
+        kakaoCategorySearch(kakaoSvc.places, 'PK6', {
+          location: center,
+          radius: 2500,
+          sort: window.kakao.maps.services.SortBy.DISTANCE,
+          size: 8
+        })
+      );
+    });
+  } else {
+    queries.push(
+      kakaoKeywordSearch(kakaoSvc.places, '공중화장실', {
+        location: originCenter,
+        radius: originRadius,
+        sort: window.kakao.maps.services.SortBy.DISTANCE,
+        size: 15
+      }),
+      kakaoKeywordSearch(kakaoSvc.places, '개방화장실', {
+        location: originCenter,
+        radius: originRadius,
+        sort: window.kakao.maps.services.SortBy.DISTANCE,
+        size: 10
+      })
+    );
+    wpCenters.forEach(center => {
+      queries.push(
+        kakaoKeywordSearch(kakaoSvc.places, '공중화장실', {
+          location: center,
+          radius: 2500,
+          sort: window.kakao.maps.services.SortBy.DISTANCE,
+          size: 8
+        })
+      );
+    });
+  }
+
+  let rawGroups = [];
+  try {
+    rawGroups = await Promise.all(queries);
+  } catch {
+    rawGroups = [];
+  }
+
+  if (reqSeq !== facilityRequestSeq[type]) return currentList;
+  isLoadingFacility[type] = false;
+
+  const seen = new Set();
+  const parsed = [];
+
+  rawGroups.flat().forEach((item, idx) => {
+    const name = (item.place_name || '').trim();
+    const lat = parseFloat(item.y);
+    const lng = parseFloat(item.x);
+    if (!name || Number.isNaN(lat) || Number.isNaN(lng) || seen.has(name)) return;
+    const catDetail = item.category_name || '';
+    const roadAddr = (item.road_address_name || item.address_name || '').trim();
+
+    if (type === 'parking') {
+      if (PARKING_EXCLUDE_RE.test(name + ' ' + catDetail)) return;
+      const isPublic = PARKING_PUBLIC_PREFER_RE.test(name + ' ' + catDetail);
+      const isFree = /무료/.test(name);
+      const label = isFree
+        ? '무료 공영주차장 (요금 변동 가능)'
+        : isPublic
+          ? '공영·공원 주차장'
+          : '주변 주차장 (요금 카카오맵 확인)';
+
+      seen.add(name);
+      parsed.push({
+        id: `pk_${item.id || idx}`,
+        name,
+        cat: 'parking',
+        isPublic,
+        isFree,
+        lat: parseFloat(lat.toFixed(5)),
+        lng: parseFloat(lng.toFixed(5)),
+        distKm: parseFloat(haversineKm(originPoint.lat, originPoint.lng, lat, lng).toFixed(1)),
+        routeDistKm: getMinDistToRouteKm(lat, lng),
+        desc: roadAddr ? `${label} • ${roadAddr}` : label
+      });
+    } else {
+      const combined = `${name} ${catDetail}`;
+      if (!/화장실/.test(combined)) return;
+      if (!/공중화장실|개방화장실/.test(name) && RESTROOM_EXCLUDE_RE.test(combined)) return;
+
+      const label = /개방화장실/.test(name)
+        ? '개방화장실 (운영시간 현장 확인)'
+        : '공중화장실 (경로·주변 편의시설)';
+
+      seen.add(name);
+      parsed.push({
+        id: `wc_${item.id || idx}`,
+        name,
+        cat: 'restroom',
+        lat: parseFloat(lat.toFixed(5)),
+        lng: parseFloat(lng.toFixed(5)),
+        distKm: parseFloat(haversineKm(originPoint.lat, originPoint.lng, lat, lng).toFixed(1)),
+        routeDistKm: getMinDistToRouteKm(lat, lng),
+        desc: roadAddr ? `${label} • ${roadAddr}` : label
+      });
+    }
+  });
+
+  parsed.sort((a, b) => {
+    if (type === 'parking') {
+      const pubDiff = (b.isFree ? 2 : b.isPublic ? 1 : 0) - (a.isFree ? 2 : a.isPublic ? 1 : 0);
+      if (pubDiff !== 0) return pubDiff;
+    }
+    return a.routeDistKm - b.routeDistKm || a.distKm - b.distKm;
+  });
+
+  const finalList = parsed.slice(0, 24);
+  if (type === 'parking') {
+    nearbyParkingSpots = finalList;
+    facilityCache.parkingKey = ctxKey;
+  } else {
+    nearbyRestroomSpots = finalList;
+    facilityCache.restroomKey = ctxKey;
+  }
+
+  renderFacilityMapLayer();
+  if (currentSpotCategory === type) renderNearbySpots();
+  return finalList;
+}
+
+function updateFacilityToggleButtons() {
+  const pBtn = document.getElementById('toggleParkingBtn');
+  const rBtn = document.getElementById('toggleRestroomBtn');
+  if (pBtn) pBtn.classList.toggle('active-parking', showParkingOnMap);
+  if (rBtn) rBtn.classList.toggle('active-restroom', showRestroomOnMap);
+}
+
+async function toggleMapFacilityLayer(type) {
+  if (type === 'parking') {
+    showParkingOnMap = !showParkingOnMap;
+    updateFacilityToggleButtons();
+    if (showParkingOnMap) {
+      const list = await fetchFacilitiesForContext('parking');
+      renderFacilityMapLayer();
+      showToast(
+        list.length > 0
+          ? `경로·출발지 주변 공영·무료 주차장 ${list.length}곳을 지도에 표시했습니다.`
+          : '반경 내 공영주차장 정보를 찾지 못했습니다.'
+      );
+    } else {
+      renderFacilityMapLayer();
+    }
+  } else {
+    showRestroomOnMap = !showRestroomOnMap;
+    updateFacilityToggleButtons();
+    if (showRestroomOnMap) {
+      const list = await fetchFacilitiesForContext('restroom');
+      renderFacilityMapLayer();
+      showToast(
+        list.length > 0
+          ? `경로·출발지 주변 공중·개방 화장실 ${list.length}곳을 지도에 표시했습니다.`
+          : '반경 내 공중화장실 정보를 찾지 못했습니다.'
+      );
+    } else {
+      renderFacilityMapLayer();
+    }
+  }
+}
+
+function renderFacilityMapLayer() {
+  if (!leafletMap || !facilityLayerGroup) return;
+  facilityLayerGroup.clearLayers();
+
+  const renderGroup = (items, type) => {
+    items.slice(0, 20).forEach(item => {
+      if (activeWaypoints.some(w => w.name === item.name)) return;
+      const isParking = type === 'parking';
+      const icon = L.divIcon({
+        className: '',
+        html: `<div class="custom-map-pin ${isParking ? 'pin-parking' : 'pin-restroom'}" style="width:22px;height:22px;">${isParking ? 'P' : 'WC'}</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      const kakaoUrl = buildKakaoCarUrl(originPoint, item);
+      const distLabel = item.routeDistKm != null ? ` (경로 인근 ${item.routeDistKm}km)` : '';
+      L.marker([item.lat, item.lng], { icon })
+        .bindPopup(
+          `<strong>${isParking ? '🅿️' : '🚻'} ${escapeHtml(item.name)}${distLabel}</strong><br/>` +
+          `<span style="font-size:11px;color:#94a3b8;">${escapeHtml(item.desc)}</span><br/>` +
+          `<div style="display:flex;gap:8px;align-items:center;margin-top:6px;">` +
+          `<button type="button" class="popup-add-btn" onclick="addSpotToRoute('${item.id}')">+ 경유지 추가</button>` +
+          `<a href="${kakaoUrl}" target="_blank" style="color:#38bdf8;font-weight:700;font-size:11px;">카카오맵 ↗</a>` +
+          `</div>`
+        )
+        .addTo(facilityLayerGroup);
+    });
+  };
+
+  if (showParkingOnMap) renderGroup(nearbyParkingSpots, 'parking');
+  if (showRestroomOnMap) renderGroup(nearbyRestroomSpots, 'restroom');
 }
 
 // 주변 명소 패널
@@ -1677,11 +2188,51 @@ function setSpotCategory(cat) {
   document.querySelectorAll('#spotCatTabs .spot-tab').forEach(b => {
     b.classList.toggle('active', b.dataset.cat === cat);
   });
+  if (cat === 'parking') {
+    showParkingOnMap = true;
+    updateFacilityToggleButtons();
+    fetchFacilitiesForContext('parking').then(() => renderFacilityMapLayer());
+  } else if (cat === 'restroom') {
+    showRestroomOnMap = true;
+    updateFacilityToggleButtons();
+    fetchFacilitiesForContext('restroom').then(() => renderFacilityMapLayer());
+  }
   renderNearbySpots();
 }
 
 function renderNearbySpots() {
   const grid = document.getElementById('nearbySpotGrid');
+  if (currentSpotCategory === 'parking' || currentSpotCategory === 'restroom') {
+    const type = currentSpotCategory;
+    const list = type === 'parking' ? nearbyParkingSpots : nearbyRestroomSpots;
+    if (isLoadingFacility[type] && list.length === 0) {
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:18px;font-size:12px;color:#64748b;">경로 및 출발지 주변 ${type === 'parking' ? '공영·무료 주차장' : '공중·개방 화장실'}을 찾는 중입니다...</div>`;
+      return;
+    }
+    if (list.length === 0) {
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:18px;font-size:12px;color:#64748b;">반경 내 ${type === 'parking' ? '공영주차장' : '공중화장실'} 정보를 찾지 못했습니다. 탐색 반경을 넓혀보세요.</div>`;
+      return;
+    }
+    grid.innerHTML = list.map(spot => {
+      const isAdded = activeWaypoints.some(w => w.name === spot.name);
+      const distBadge = spot.distKm != null ? `<em class="spot-dist-tag">${spot.distKm}km</em>` : '';
+      return `
+        <div class="spot-item-card ${isAdded ? 'added' : ''}">
+          <div class="spot-info">
+            <strong>${escapeHtml(spot.name)} ${distBadge}</strong>
+            <span>${escapeHtml(spot.desc)}</span>
+          </div>
+          <button
+            type="button"
+            class="btn-spot-toggle ${isAdded ? 'is-added' : ''}"
+            onclick="addSpotToRoute('${spot.id}')"
+          >${isAdded ? '✓ 추가됨' : '+ 추가'}</button>
+        </div>
+      `;
+    }).join('');
+    return;
+  }
+
   const filtered = currentSpotCategory === 'all'
     ? activeNearbySpots
     : activeNearbySpots.filter(s => s.cat === currentSpotCategory);
@@ -2053,6 +2604,7 @@ function initLeafletMap() {
   }).addTo(leafletMap);
 
   spotLayerGroup = L.layerGroup().addTo(leafletMap);
+  facilityLayerGroup = L.layerGroup().addTo(leafletMap);
   routeLayerGroup = L.layerGroup().addTo(leafletMap);
 
   // 그리드 레이아웃 렌더링 이후 타일이 깨지거나 안 보이는 현상 방지
@@ -2108,6 +2660,9 @@ function renderLeafletRoute() {
     fetchAndDrawOsrmRoadRoute(fallbackLatLngs, previewLine);
   } else {
     currentOsrmStats = null;
+    currentOsrmQuality = null;
+    currentSnappedWaypoints = [];
+    renderRouteQualityStrip();
   }
 
   const originIcon = L.divIcon({
@@ -2140,19 +2695,564 @@ function renderLeafletRoute() {
   });
 
   fitMapToCurrentRoute();
+
+  // 지도 주차장/화장실 토글이 켜져 있으면 변경된 경로·출발지에 맞춰 핀도 자동 갱신
+  renderFacilityMapLayer();
+  if (showParkingOnMap) fetchFacilitiesForContext('parking');
+  if (showRestroomOnMap) fetchFacilitiesForContext('restroom');
 }
 
-// OSRM 실제 자동차 도로 경로선 + 실제 주행 거리/소요시간 계산 (무료, 키 불필요)
-async function fetchAndDrawOsrmRoadRoute(latlngs, previewLine) {
-  const reqId = ++osrmRequestSeq;
-  const coordStr = latlngs.map(([lat, lng]) => `${lng},${lat}`).join(';');
-  const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`;
+// OSRM 실제 도로 주행성 검증 (차량 접근성·간선도로 비율·평균 속도·회전 밀도)
+function analyzeOsrmRouteQuality(data, straightKm) {
+  const route = data.routes[0];
+  const osrmWaypoints = Array.isArray(data.waypoints) ? data.waypoints : [];
+  const distanceKm = Math.max(0.5, route.distance / 1000);
+  const durationHr = Math.max(0.05, route.duration / 3600);
+  const avgSpeedKmh = Math.round(distanceKm / durationHr);
+  const detourRatio = parseFloat((distanceKm / Math.max(0.5, straightKm)).toFixed(2));
+
+  // 1) 경유지별 실제 도로 이격 거리(m) 및 스냅 좌표 추출 (index 1..N 이 activeWaypoints)
+  const snapped = [];
+  const offRoadIndices = [];
+  let maxSnapDistM = 0;
+
+  activeWaypoints.forEach((wp, idx) => {
+    const ow = osrmWaypoints[idx + 1];
+    if (ow && Array.isArray(ow.location) && ow.location.length === 2) {
+      const distM = Math.round(ow.distance || 0);
+      if (distM > maxSnapDistM) maxSnapDistM = distM;
+      if (distM > 160) offRoadIndices.push(idx);
+      snapped.push({
+        name: wp.name,
+        lat: parseFloat(ow.location[1].toFixed(5)),
+        lng: parseFloat(ow.location[0].toFixed(5)),
+        roadName: ow.name || '',
+        snapDistM: distM
+      });
+    } else {
+      snapped.push(null);
+    }
+  });
+
+  // 2) 구간별 실제 도로 steps 분석 (간선도로 비율, 무명/좁은길 비율, 급회전/유턴 수)
+  let totalStepDist = 0;
+  let unnamedDist = 0;
+  let arterialDist = 0;
+  let turnCount = 0;
+  let uturnCount = 0;
+
+  (route.legs || []).forEach(leg => {
+    (leg.steps || []).forEach(step => {
+      const d = step.distance || 0;
+      const mType = step.maneuver?.type || '';
+      const mMod = step.maneuver?.modifier || '';
+      if (mMod === 'uturn') uturnCount += 1;
+      if (mType === 'turn' && /left|right|sharp|uturn/.test(mMod)) turnCount += 1;
+
+      if (d <= 0 || mType === 'arrive') return;
+      totalStepDist += d;
+
+      const sName = (step.name || '').trim();
+      const sRef = (step.ref || '').trim();
+      if (!sName && !sRef) {
+        unnamedDist += d;
+      } else if (sRef || /대로|로(\d|\s|$)|고속|국도|순환|대교|교$|강변|해안/.test(sName)) {
+        arterialDist += d;
+      }
+    });
+  });
+
+  const unnamedRatio = totalStepDist > 0 ? unnamedDist / totalStepDist : 0;
+  const arterialRatio = totalStepDist > 0 ? arterialDist / totalStepDist : 0;
+  const namedRatio = Math.max(0, Math.min(1, 1 - unnamedRatio));
+  const turnsPerKm = parseFloat((turnCount / Math.max(1, distanceKm)).toFixed(2));
+
+  // 3) 종합 주행 쾌적도 점수 (0~100) 및 등급 (A / B / C)
+  let score = 96;
+  if (maxSnapDistM > 160) score -= 24;
+  else if (maxSnapDistM > 95) score -= 10;
+
+  if (unnamedRatio > 0.32) score -= 22;
+  else if (unnamedRatio > 0.18) score -= 10;
+
+  if (avgSpeedKmh < 22) score -= 20;
+  else if (avgSpeedKmh < 30) score -= 9;
+  else if (avgSpeedKmh >= 42) score += 4;
+
+  if (turnsPerKm > 2.4) score -= 14;
+  else if (turnsPerKm > 1.6) score -= 6;
+
+  if (uturnCount >= 2) score -= 10;
+  if (detourRatio > 2.2) score -= 8;
+  if (arterialRatio >= 0.62) score += 6;
+
+  score = Math.max(0, Math.min(100, Math.round(score)));
+
+  let grade = 'A';
+  let label = '쾌적한 드라이브 도로';
+  if (score < 56) {
+    grade = 'C';
+    label = '도심·좁은 길 구간 주의';
+  } else if (score < 78) {
+    grade = 'B';
+    label = '무난한 순환 구간';
+  }
+
+  return {
+    score,
+    grade,
+    label,
+    avgSpeedKmh,
+    arterialPct: Math.round(arterialRatio * 100),
+    namedPct: Math.round(namedRatio * 100),
+    unnamedPct: Math.round(unnamedRatio * 100),
+    turnsPerKm,
+    uturnCount,
+    maxSnapDistM,
+    offRoadIndices,
+    snapped
+  };
+}
+
+function buildKakaoCacheKey(origin, waypoints, avoidToll, summaryOnly) {
+  const wpKey = waypoints.map(w => `${Number(w.lat).toFixed(4)},${Number(w.lng).toFixed(4)}`).join('|');
+  return `${Number(origin.lat).toFixed(4)},${Number(origin.lng).toFixed(4)}::${wpKey}::${avoidToll ? 'free' : 'all'}::${summaryOnly ? 'sum' : 'full'}`;
+}
+
+async function fetchKakaoMobilityRoute(origin, waypoints, { avoidToll = true, summaryOnly = false } = {}) {
+  if (!KAKAO_NAVI_PROXY_URL || !waypoints || waypoints.length === 0) return null;
+  const cacheKey = buildKakaoCacheKey(origin, waypoints, avoidToll, summaryOnly);
+  const cached = kakaoRouteCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < 1000 * 60 * 5) {
+    return cached.value;
+  }
+
+  async function callOnce(useAvoidToll) {
+    const payload = {
+      origin: { x: Number(origin.lng), y: Number(origin.lat) },
+      destination: { x: Number(origin.lng), y: Number(origin.lat) },
+      waypoints: waypoints.slice(0, 5).map(w => ({
+        name: w.name || '경유지',
+        x: Number(w.lng),
+        y: Number(w.lat)
+      })),
+      priority: 'RECOMMEND',
+      avoid: useAvoidToll ? ['toll', 'motorway', 'ferries'] : ['ferries'],
+      car_fuel: 'GASOLINE',
+      car_hipass: false,
+      alternatives: false,
+      road_details: false,
+      summary: summaryOnly
+    };
+    const res = await fetchWithTimeout(
+      KAKAO_NAVI_PROXY_URL,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      },
+      7500
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const route = data?.routes?.[0];
+    if (!route) return null;
+    return route;
+  }
 
   try {
-    const res = await fetch(url);
-    if (!res.ok) return;
-    const data = await res.json();
-    if (reqId !== osrmRequestSeq || !data.routes || !data.routes[0]) return;
+    let route = await callOnce(avoidToll);
+    let tollFallbackUsed = false;
+
+    // 무료도로·고속도로 제외 조건에서 경로가 없으면(섬/해상교량 등) 1회 일반 모드로 재시도
+    if (avoidToll && route && route.result_code !== 0 && route.result_code !== 101) {
+      const retry = await callOnce(false);
+      if (retry && retry.result_code === 0) {
+        route = retry;
+        tollFallbackUsed = true;
+      }
+    }
+
+    if (!route) return null;
+    const result = { route, tollFallbackUsed };
+    if (route.result_code === 0) {
+      kakaoRouteCache.set(cacheKey, { ts: Date.now(), value: result });
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+// 카카오모빌리티 실시간 응답 기반 주행 쾌적도 분석 + 도로 스냅 좌표 추출
+function analyzeKakaoRouteQuality(route, straightKm, tollFallbackUsed = false) {
+  const summary = route.summary || {};
+  const distanceKm = Math.max(0.5, (summary.distance || 0) / 1000);
+  const durationHr = Math.max(0.05, (summary.duration || 0) / 3600);
+  const avgSpeedKmh = Math.round(distanceKm / durationHr);
+  const tollWon = summary.fare?.toll ?? 0;
+  const detourRatio = parseFloat((distanceKm / Math.max(0.5, straightKm)).toFixed(2));
+
+  const snapped = [];
+  const offRoadIndices = [];
+  let maxSnapDistM = 0;
+
+  const kWps = Array.isArray(summary.waypoints) ? summary.waypoints : [];
+  activeWaypoints.forEach((wp, idx) => {
+    const kw = kWps[idx];
+    if (kw && typeof kw.x === 'number' && typeof kw.y === 'number') {
+      const distM = Math.round(haversineKm(wp.lat, wp.lng, kw.y, kw.x) * 1000);
+      if (distM > maxSnapDistM) maxSnapDistM = distM;
+      if (distM > 160) offRoadIndices.push(idx);
+      snapped.push({
+        name: wp.name,
+        lat: parseFloat(kw.y.toFixed(5)),
+        lng: parseFloat(kw.x.toFixed(5)),
+        roadName: '',
+        snapDistM: distM
+      });
+    } else {
+      snapped.push(null);
+    }
+  });
+
+  let totalRoadDist = 0;
+  let unnamedDist = 0;
+  let arterialDist = 0;
+  let smoothDist = 0;
+  let congestedDist = 0;
+  let turnCount = 0;
+
+  (route.sections || []).forEach(sec => {
+    (sec.roads || []).forEach(rd => {
+      const d = rd.distance || 0;
+      if (d <= 0) return;
+      totalRoadDist += d;
+      const rName = (rd.name || '').trim();
+      if (!rName) {
+        unnamedDist += d;
+      } else if (/대로|로(\d|\s|$)|국도|순환|대교|교$|강변|해안/.test(rName)) {
+        arterialDist += d;
+      }
+      if (rd.traffic_state === 4 || rd.traffic_state === 0) smoothDist += d;
+      else if (rd.traffic_state === 1 || rd.traffic_state === 2) congestedDist += d;
+    });
+    (sec.guides || []).forEach(g => {
+      if ([1, 2, 3, 4, 5, 6, 7].includes(g.type)) turnCount += 1;
+    });
+  });
+
+  const unnamedRatio = totalRoadDist > 0 ? unnamedDist / totalRoadDist : 0;
+  const arterialRatio = totalRoadDist > 0 ? arterialDist / totalRoadDist : 0;
+  const namedRatio = Math.max(0, Math.min(1, 1 - unnamedRatio));
+  const congestedRatio = totalRoadDist > 0 ? congestedDist / totalRoadDist : 0;
+  const turnsPerKm = parseFloat((turnCount / Math.max(1, distanceKm)).toFixed(2));
+
+  let score = 96;
+  if (maxSnapDistM > 160) score -= 22;
+  if (unnamedRatio > 0.35) score -= 18;
+  else if (unnamedRatio > 0.22) score -= 8;
+  if (avgSpeedKmh < 20) score -= 22;
+  else if (avgSpeedKmh < 28) score -= 10;
+  else if (avgSpeedKmh >= 40) score += 4;
+  if (congestedRatio > 0.35) score -= 14;
+  if (turnsPerKm > 2.6) score -= 12;
+  if (detourRatio > 2.3) score -= 8;
+  if (tollWon > 0 && avoidTollRoads) score -= 6;
+  if (arterialRatio >= 0.6) score += 5;
+
+  score = Math.max(0, Math.min(100, Math.round(score)));
+
+  let grade = 'A';
+  let label = '쾌적한 실시간 드라이브 도로';
+  if (score < 56) {
+    grade = 'C';
+    label = '정체·도심 구간 주의';
+  } else if (score < 78) {
+    grade = 'B';
+    label = '무난한 실시간 순환 구간';
+  }
+
+  return {
+    source: 'kakao',
+    score,
+    grade,
+    label,
+    avgSpeedKmh,
+    tollWon,
+    tollFallbackUsed,
+    arterialPct: Math.round(arterialRatio * 100),
+    namedPct: Math.round(namedRatio * 100),
+    unnamedPct: Math.round(unnamedRatio * 100),
+    turnsPerKm,
+    uturnCount: 0,
+    maxSnapDistM,
+    offRoadIndices,
+    snapped
+  };
+}
+
+// 추천 코스 6선의 시간·거리·통행료를 카카오모빌리티 실시간 API와 백그라운드 동기화 (카드 ↔ 지도 100% 일치)
+async function syncRecommendedCoursesWithKakao(courses) {
+  if (!courses || courses.length === 0) return;
+  const syncId = ++courseSyncSeq;
+  const targets = courses.slice(0, 6);
+
+  const batchSize = 3;
+  let updatedAny = false;
+
+  for (let i = 0; i < targets.length; i += batchSize) {
+    if (syncId !== courseSyncSeq) return;
+    const batch = targets.slice(i, i + batchSize);
+    await Promise.all(
+      batch.map(async course => {
+        if (!course.waypoints || course.waypoints.length === 0) return;
+        const res = await fetchKakaoMobilityRoute(originPoint, course.waypoints, {
+          avoidToll: avoidTollRoads,
+          summaryOnly: true
+        });
+        if (syncId !== courseSyncSeq || !res || res.route.result_code !== 0) return;
+        const summary = res.route.summary;
+        if (!summary) return;
+        course.durationMin = Math.max(5, Math.round(summary.duration / 60));
+        course.distanceKm = parseFloat(Math.max(1, summary.distance / 1000).toFixed(1));
+        course.tollWon = summary.fare?.toll ?? 0;
+        course.isRealtimeSynced = true;
+        updatedAny = true;
+      })
+    );
+    if (updatedAny && syncId === courseSyncSeq) {
+      renderTop4Courses();
+    }
+  }
+}
+
+function drawKakaoTrafficPolyline(route) {
+  if (!routeLayerGroup) return;
+  const allCoords = [];
+  const trafficSegments = [];
+
+  (route.sections || []).forEach(sec => {
+    (sec.roads || []).forEach(rd => {
+      const v = rd.vertexes || [];
+      if (v.length < 4) return;
+      const seg = [];
+      for (let i = 0; i < v.length - 1; i += 2) {
+        const pt = [v[i + 1], v[i]];
+        seg.push(pt);
+        allCoords.push(pt);
+      }
+      if (seg.length >= 2) {
+        trafficSegments.push({ coords: seg, state: rd.traffic_state || 0 });
+      }
+    });
+  });
+
+  if (allCoords.length < 2) return;
+  // 하단 외곽선(가독성)
+  L.polyline(allCoords, { color: '#0f172a', weight: 7, opacity: 0.28, lineJoin: 'round' }).addTo(routeLayerGroup);
+
+  const stateColor = (st) => {
+    if (st === 1) return '#ef4444'; // 정체
+    if (st === 2) return '#f97316'; // 지체
+    if (st === 3) return '#f59e0b'; // 서행
+    if (st === 4) return '#10b981'; // 원활
+    return '#38bdf8';               // 정보없음(기본 하늘색)
+  };
+
+  trafficSegments.forEach(s => {
+    L.polyline(s.coords, {
+      color: stateColor(s.state),
+      weight: 4.5,
+      opacity: 0.95,
+      lineJoin: 'round'
+    }).addTo(routeLayerGroup);
+  });
+}
+
+function renderRouteQualityStrip() {
+  const el = document.getElementById('routeQualityStrip');
+  if (!el) return;
+  if (!activeWaypoints.length) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  if (!currentOsrmQuality) {
+    el.style.display = 'flex';
+    el.className = 'route-quality-strip quality-loading';
+    el.innerHTML = `<span class="rq-grade">실시간 분석 중</span><span class="rq-detail">카카오 실시간 교통·무료도로 주행성을 확인하고 있습니다...</span>`;
+    return;
+  }
+
+  const q = currentOsrmQuality;
+  const cls = q.grade === 'A' ? 'quality-a' : q.grade === 'B' ? 'quality-b' : 'quality-c';
+  const snapCount = currentSnappedWaypoints.filter(Boolean).length;
+  const snapNote = snapCount > 0 ? ' · 도로 스냅' : '';
+  const mainPct = Math.max(q.arterialPct, q.namedPct);
+
+  if (q.source === 'kakao') {
+    const tollText =
+      q.tollWon === 0
+        ? '통행료 0원(무료도로)'
+        : q.tollFallbackUsed
+          ? `우회로 없음 · 통행료 ${q.tollWon.toLocaleString()}원`
+          : `통행료 ${q.tollWon.toLocaleString()}원`;
+    el.style.display = 'flex';
+    el.className = `route-quality-strip ${cls}`;
+    el.innerHTML = `
+      <span class="rq-grade">주행 쾌적도 ${q.grade}</span>
+      <span class="rq-detail">카카오 실시간 · 평균 ${q.avgSpeedKmh}km/h · ${tollText}${snapNote}</span>
+    `;
+    return;
+  }
+
+  el.style.display = 'flex';
+  el.className = `route-quality-strip ${cls}`;
+  el.innerHTML = `
+    <span class="rq-grade">주행 쾌적도 ${q.grade}</span>
+    <span class="rq-detail">${escapeHtml(q.label)} · 평균 ${q.avgSpeedKmh}km/h · 주요도로 ${mainPct}%${snapNote}</span>
+  `;
+}
+
+// 1순위: 카카오모빌리티 실시간 길찾기 (무료도로·실시간 교통·통행료 일치) / 2순위: OSRM 자동 폴백
+async function fetchAndDrawOsrmRoadRoute(latlngs, previewLine) {
+  const reqId = ++osrmRequestSeq;
+
+  let straightKm = 0;
+  for (let i = 0; i < latlngs.length - 1; i++) {
+    straightKm += haversineKm(latlngs[i][0], latlngs[i][1], latlngs[i + 1][0], latlngs[i + 1][1]);
+  }
+
+  function tryAutoRepairBadWaypoint(badIdxHint) {
+    if (!allowOsrmAutoRepair || activeWaypoints.length === 0) return false;
+    allowOsrmAutoRepair = false;
+    const badIdx =
+      badIdxHint != null && badIdxHint >= 0 && badIdxHint < activeWaypoints.length
+        ? badIdxHint
+        : activeWaypoints.reduce(
+            (worstI, wp, idx, arr) =>
+              (wp.driveScore ?? 75) < (arr[worstI].driveScore ?? 75) ? idx : worstI,
+            0
+          );
+    const badWp = activeWaypoints[badIdx];
+    if (!badWp) return false;
+
+    osrmRejectedSpotNames.add(badWp.name);
+    const usedNames = new Set(activeWaypoints.map(w => w.name));
+    const replacement = rankDriveSpots(
+      activeNearbySpots.filter(
+        s =>
+          s.roadFriendly !== false &&
+          !usedNames.has(s.name) &&
+          !osrmRejectedSpotNames.has(s.name) &&
+          (s.driveScore ?? 70) >= 65
+      ),
+      false
+    )[0];
+
+    if (!replacement) return false;
+
+    activeWaypoints[badIdx] = {
+      name: replacement.name,
+      lat: replacement.lat,
+      lng: replacement.lng,
+      driveScore: replacement.driveScore ?? 80,
+      desc: `${replacement.desc} (원점에서 ${replacement.distKm}km)`
+    };
+    activeWaypoints.sort((a, b) => getBearingDeg(originPoint, a) - getBearingDeg(originPoint, b));
+    currentOsrmStats = null;
+    currentOsrmQuality = null;
+    currentSnappedWaypoints = [];
+    refreshAllViews();
+    showToast(`도로 접근성이 애매한 [${badWp.name}] 대신 [${replacement.name}]으로 자동 교체했습니다.`);
+    return true;
+  }
+
+  // 1순위: 카카오모빌리티 다중 경유지 실시간 길찾기 (Cloudflare Workers 프록시)
+  try {
+    const kakaoRes = await fetchKakaoMobilityRoute(originPoint, activeWaypoints, {
+      avoidToll: avoidTollRoads,
+      summaryOnly: false
+    });
+    if (reqId !== osrmRequestSeq) return;
+
+    if (kakaoRes && kakaoRes.route) {
+      if (kakaoRes.route.result_code === 101 && tryAutoRepairBadWaypoint(null)) {
+        return;
+      }
+
+      if (kakaoRes.route.result_code === 0 && kakaoRes.route.summary) {
+        const route = kakaoRes.route;
+        const summary = route.summary;
+        const quality = analyzeKakaoRouteQuality(route, straightKm, kakaoRes.tollFallbackUsed);
+
+        if (quality.offRoadIndices.length > 0 && tryAutoRepairBadWaypoint(quality.offRoadIndices[0])) {
+          return;
+        }
+
+        if (routeLayerGroup && previewLine) {
+          routeLayerGroup.removeLayer(previewLine);
+        }
+        drawKakaoTrafficPolyline(route);
+
+        const distanceKm = parseFloat(Math.max(1, summary.distance / 1000).toFixed(1));
+        const durationMin = Math.max(5, Math.round(summary.duration / 60));
+        const tollWon = summary.fare?.toll ?? 0;
+
+        currentOsrmStats = {
+          distanceKm,
+          durationMin,
+          tollWon,
+          source: 'kakao'
+        };
+        currentOsrmQuality = quality;
+        currentSnappedWaypoints = quality.snapped;
+
+        // 현재 선택된 상단 추천 카드의 시간·거리·통행료도 실시간 수치로 즉시 동기화
+        if (!isBlankCustomMode && !isRouteModified && currentCourse) {
+          currentCourse.durationMin = durationMin;
+          currentCourse.distanceKm = distanceKm;
+          currentCourse.tollWon = tollWon;
+          currentCourse.isRealtimeSynced = true;
+          renderTop4Courses();
+        }
+
+        const metaEl = document.getElementById('currentCourseMeta');
+        if (metaEl && activeWaypoints.length > 0) {
+          const tollSuffix = tollWon === 0 ? ' · 통행료 0원' : ` · 톨비 ${tollWon.toLocaleString()}원`;
+          metaEl.textContent = `카카오 실시간 ${durationMin}분 • ${distanceKm}km${tollSuffix}`;
+        }
+        renderRouteQualityStrip();
+        renderSegmentQuickLinks(activeWaypoints);
+        return;
+      }
+    }
+  } catch {
+    // 카카오 프록시 일시 오류 시 아래 OSRM으로 자동 폴백
+  }
+
+  // 2순위 폴백: OSRM 실제 자동차 도로 경로선 (무료도로 우선 시 exclude=motorway,toll)
+  const coordStr = latlngs.map(([lat, lng]) => `${lng},${lat}`).join(';');
+  const baseUrl = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&steps=true`;
+  const primaryUrl = avoidTollRoads ? `${baseUrl}&exclude=motorway,toll` : baseUrl;
+
+  try {
+    let res = await fetch(primaryUrl);
+    let data = res.ok ? await res.json() : null;
+    if (avoidTollRoads && (!data || !data.routes || !data.routes[0])) {
+      res = await fetch(baseUrl);
+      data = res.ok ? await res.json() : null;
+    }
+    if (reqId !== osrmRequestSeq || !data || !data.routes || !data.routes[0]) return;
+
+    const quality = analyzeOsrmRouteQuality(data, straightKm);
+
+    const needsAutoRepair =
+      quality.offRoadIndices.length > 0 || (quality.grade === 'C' && quality.unnamedPct >= 32);
+    if (needsAutoRepair && tryAutoRepairBadWaypoint(quality.offRoadIndices[0] ?? null)) {
+      return;
+    }
 
     const route = data.routes[0];
     const roadCoords = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
@@ -2166,14 +3266,19 @@ async function fetchAndDrawOsrmRoadRoute(latlngs, previewLine) {
     }
 
     currentOsrmStats = {
-      distanceKm: Math.max(1, Math.round(route.distance / 1000)),
-      durationMin: Math.max(5, Math.round(route.duration / 60))
+      distanceKm: parseFloat(Math.max(1, route.distance / 1000).toFixed(1)),
+      durationMin: Math.max(5, Math.round(route.duration / 60)),
+      source: 'osrm'
     };
+    currentOsrmQuality = quality;
+    currentSnappedWaypoints = quality.snapped;
 
     const metaEl = document.getElementById('currentCourseMeta');
     if (metaEl && activeWaypoints.length > 0) {
       metaEl.textContent = `실제 도로 ${currentOsrmStats.durationMin}분 • ${currentOsrmStats.distanceKm}km`;
     }
+    renderRouteQualityStrip();
+    renderSegmentQuickLinks(activeWaypoints);
   } catch {
     // OSRM 일시 오류 시 직선 미리보기 + 추정치 유지
   }
@@ -2212,20 +3317,74 @@ function buildKakaoCarUrl(fromPt, toPt) {
   return `https://map.kakao.com/link/by/car/${formatKakaoPoint(fromPt)}/${formatKakaoPoint(toPt)}`;
 }
 
+// OSRM이 검증한 실제 차량 도로 위 스냅 좌표 반환 (공원 산책로·막다른 골목 진입 방지)
+function getNavWaypoint(wp, idx) {
+  const snap = currentSnappedWaypoints[idx];
+  if (snap && snap.name === wp.name && snap.snapDistM <= 260) {
+    return {
+      ...wp,
+      lat: snap.lat,
+      lng: snap.lng
+    };
+  }
+  return wp;
+}
+
+// 모바일 카카오내비 앱 바로 실행 (rpOption: 2 = 무료도로 강제 적용 + 경유지 최대 3곳)
+function openKakaoNaviFreeRoute() {
+  if (!activeWaypoints.length) {
+    showToast('경유지를 먼저 1곳 이상 추가해 주세요!');
+    return;
+  }
+
+  const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  const kakaoSdk = ensureKakaoJsSdk();
+
+  if (isMobile && kakaoSdk && kakaoSdk.Navi) {
+    const navWps = activeWaypoints.slice(0, 3).map((wp, idx) => getNavWaypoint(wp, idx));
+    try {
+      kakaoSdk.Navi.start({
+        name: `${originPoint.name} (복귀)`,
+        x: Number(originPoint.lng),
+        y: Number(originPoint.lat),
+        coordType: 'wgs84',
+        rpOption: avoidTollRoads ? 2 : 1, // 2: 무료도로 우선, 1: 추천
+        viaPoints: navWps.map(wp => ({
+          name: wp.name,
+          x: Number(wp.lng),
+          y: Number(wp.lat)
+        }))
+      });
+      showToast(
+        avoidTollRoads
+          ? `카카오내비 [무료도로 우선] 경유 ${navWps.length}곳 안내를 시작합니다!`
+          : `카카오내비 경유 ${navWps.length}곳 안내를 시작합니다!`
+      );
+      return;
+    } catch {
+      // SDK 실행 실패 시 카카오맵 웹/앱 링크로 안전 폴백
+    }
+  }
+
+  showToast('카카오내비 앱 바로 안내는 스마트폰 전용입니다. 카카오맵 길찾기로 열어드릴게요!');
+  openKakaoMapRoute();
+}
+
 function openKakaoMapRoute() {
   if (!activeWaypoints.length) {
     showToast('경유지를 먼저 1곳 이상 추가해 주세요!');
     return;
   }
   // 카카오맵 공식 경유지 지원 형식 (최대 경유지 5개): /link/by/car/출발/경유1/경유2/.../복귀
+  const navWps = activeWaypoints.slice(0, 5).map((wp, idx) => getNavWaypoint(wp, idx));
   const points = [
     originPoint,
-    ...activeWaypoints.slice(0, 5),
+    ...navWps,
     { ...originPoint, name: `${originPoint.name} (복귀)` }
   ];
   const kakaoLoopUrl = `https://map.kakao.com/link/by/car/${points.map(formatKakaoPoint).join('/')}`;
   window.open(kakaoLoopUrl, '_blank');
-  showToast(`카카오맵에서 [출발 ➔ 경유 ${Math.min(activeWaypoints.length, 5)}곳 ➔ 복귀] 경로를 열었습니다!`);
+  showToast(`카카오맵에서 [출발 ➔ 경유 ${navWps.length}곳 ➔ 복귀] 도로 스냅 경로를 열었습니다!`);
 }
 
 function openNaverMapRoute() {
@@ -2233,12 +3392,13 @@ function openNaverMapRoute() {
     showToast('경유지를 먼저 1곳 이상 추가해 주세요!');
     return;
   }
+  const navWps = activeWaypoints.slice(0, 5).map((wp, idx) => getNavWaypoint(wp, idx));
   const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
   if (isMobile) {
     let schemeUrl =
       `nmap://route/car?slat=${originPoint.lat}&slng=${originPoint.lng}&sname=${encodeURIComponent(originPoint.name)}` +
       `&dlat=${originPoint.lat}&dlng=${originPoint.lng}&dname=${encodeURIComponent(originPoint.name + ' 복귀')}`;
-    activeWaypoints.slice(0, 5).forEach((wp, idx) => {
+    navWps.forEach((wp, idx) => {
       const n = idx + 1;
       schemeUrl += `&v${n}lat=${wp.lat}&v${n}lng=${wp.lng}&v${n}name=${encodeURIComponent(wp.name)}`;
     });
@@ -2247,12 +3407,11 @@ function openNaverMapRoute() {
     return;
   }
 
-  // PC 네이버 지도: EPSG:3857 좌표로 출발지 + 경유지 전체 + 원점 복귀 도착지 자동 세팅
+  // PC 네이버 지도: EPSG:3857 좌표로 출발지 + 도로 스냅 경유지 전체 + 원점 복귀 도착지 자동 세팅
   const sM = latLngToMercator(originPoint.lat, originPoint.lng);
   const startSeg = `${sM.x},${sM.y},${encodeURIComponent(originPoint.name)},,ADDRESS_POI`;
   const endSeg = `${sM.x},${sM.y},${encodeURIComponent(originPoint.name + ' (복귀)')},,ADDRESS_POI`;
-  const viaSeg = activeWaypoints
-    .slice(0, 5)
+  const viaSeg = navWps
     .map(wp => {
       const m = latLngToMercator(wp.lat, wp.lng);
       return `${m.x},${m.y},${encodeURIComponent(wp.name)},,ADDRESS_POI`;
@@ -2261,7 +3420,7 @@ function openNaverMapRoute() {
 
   const naverUrl = `https://map.naver.com/p/directions/${startSeg}/${endSeg}/${viaSeg}/car`;
   window.open(naverUrl, '_blank');
-  showToast(`네이버 지도에서 [출발 ➔ 경유 ${activeWaypoints.length}곳 ➔ 복귀] 경로를 열었습니다!`);
+  showToast(`네이버 지도에서 [출발 ➔ 경유 ${navWps.length}곳 ➔ 복귀] 도로 스냅 경로를 열었습니다!`);
 }
 
 function renderSegmentQuickLinks(waypoints) {
@@ -2270,7 +3429,8 @@ function renderSegmentQuickLinks(waypoints) {
     box.innerHTML = '';
     return;
   }
-  const nodes = [originPoint, ...waypoints, { ...originPoint, name: `${originPoint.name} (복귀)` }];
+  const navWps = waypoints.map((wp, idx) => getNavWaypoint(wp, idx));
+  const nodes = [originPoint, ...navWps, { ...originPoint, name: `${originPoint.name} (복귀)` }];
   let html = `<span style="width:100%; font-size:11px; color:#93c5fd; font-weight:700;">⚡ 카카오맵 구간별 자동차 길찾기 (출발→도착 자동 세팅):</span>`;
 
   for (let i = 0; i < nodes.length - 1; i++) {

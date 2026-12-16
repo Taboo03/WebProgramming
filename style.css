@@ -3042,6 +3042,23 @@ body[data-theme] .origin-search-results {
   color: var(--h-text);
 }
 
+body[data-theme] .origin-search-results li {
+  border-bottom-color: var(--h-border);
+}
+
+body[data-theme] .origin-search-results li:hover {
+  background: var(--h-accent-soft);
+}
+
+body[data-theme] .origin-search-results strong {
+  color: var(--h-text);
+  font-weight: 700;
+}
+
+body[data-theme] .origin-search-results span {
+  color: var(--h-text-muted);
+}
+
 body[data-theme] .loop-timeline li,
 body[data-theme] .spot-item-card {
   background: var(--h-surface);
@@ -3367,5 +3384,246 @@ body[data-theme] .empty-list-msg {
     flex: 0 0 100%;
     padding: 22px 14px;
     font-size: 12px;
+  }
+}
+
+/* ==========================================================================
+   13. OSRM 실제 도로 주행 쾌적도 검증 배지 (Snow Cream / Winter Midnight 공용)
+   ========================================================================== */
+.route-quality-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  border: 1px solid var(--h-border);
+  background: var(--h-surface-alt, rgba(148, 163, 184, 0.08));
+  color: var(--h-text-sub, var(--text-secondary));
+}
+
+.route-quality-strip .rq-grade {
+  font-weight: 800;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.route-quality-strip .rq-detail {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.route-quality-strip.quality-a {
+  border-color: rgba(22, 121, 78, 0.28);
+  background: rgba(22, 121, 78, 0.08);
+}
+
+.route-quality-strip.quality-a .rq-grade {
+  background: #166534;
+  color: #f0fdf4;
+}
+
+.route-quality-strip.quality-b {
+  border-color: rgba(180, 118, 22, 0.32);
+  background: rgba(180, 118, 22, 0.09);
+}
+
+.route-quality-strip.quality-b .rq-grade {
+  background: #92400e;
+  color: #fef3c7;
+}
+
+.route-quality-strip.quality-c {
+  border-color: rgba(185, 28, 28, 0.32);
+  background: rgba(185, 28, 28, 0.09);
+}
+
+.route-quality-strip.quality-c .rq-grade {
+  background: #991b1b;
+  color: #fef2f2;
+}
+
+.route-quality-strip.quality-loading .rq-grade {
+  background: var(--h-border-strong, rgba(148, 163, 184, 0.25));
+  color: var(--h-text, #f8fafc);
+}
+
+html[data-theme="midnight"] .route-quality-strip.quality-a {
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+html[data-theme="midnight"] .route-quality-strip.quality-b {
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+html[data-theme="midnight"] .route-quality-strip.quality-c {
+  border-color: rgba(248, 113, 113, 0.38);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+/* 무료도로 우선 토글 & 카카오내비 앱 바로 안내 버튼 */
+.toll-free-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--h-border);
+  background: var(--h-surface-alt, rgba(148, 163, 184, 0.06));
+  cursor: pointer;
+  user-select: none;
+}
+
+.toll-free-toggle-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--h-accent, #166534);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.toll-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.toll-toggle-text strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--h-text, var(--text-primary));
+}
+
+.toll-toggle-text small {
+  font-size: 11px;
+  color: var(--h-text-muted, var(--text-muted));
+}
+
+.btn-nav-export.btn-kakaonavi {
+  background: linear-gradient(135deg, #1b4332 0%, #2d6a4f 100%);
+  border-color: rgba(27, 67, 50, 0.45);
+  color: #f8fafc;
+}
+
+.btn-nav-export.btn-kakaonavi:hover {
+  filter: brightness(1.07);
+}
+
+.btn-nav-export.btn-kakaonavi .nav-logo {
+  background: #fee500;
+  color: #191919;
+  font-size: 13px;
+}
+
+.btn-nav-export.btn-kakaonavi .nav-btn-text strong {
+  color: #ffffff;
+}
+
+.btn-nav-export.btn-kakaonavi .nav-btn-text small {
+  color: rgba(240, 253, 244, 0.84);
+}
+
+.card-toll-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(22, 121, 78, 0.12);
+  color: #166534;
+}
+
+html[data-theme="midnight"] .card-toll-badge {
+  background: rgba(52, 211, 153, 0.18);
+  color: #6ee7b7;
+}
+
+.card-toll-badge.has-toll {
+  background: rgba(180, 83, 9, 0.14);
+  color: #b45309;
+}
+
+html[data-theme="midnight"] .card-toll-badge.has-toll {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fcd34d;
+}
+
+/* 지도 상단 주차장·화장실 퀵 토글 & 전용 핀 스타일 */
+.map-overlay-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+body[data-theme] .overlay-toggle-btn {
+  background: var(--h-surface);
+  color: var(--h-text);
+  border: 1px solid var(--h-border-strong);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+}
+
+body[data-theme] .overlay-toggle-btn:hover {
+  border-color: var(--h-accent);
+}
+
+.overlay-toggle-btn.active-parking {
+  background: #1d4ed8 !important;
+  border-color: #1d4ed8 !important;
+  color: #ffffff !important;
+}
+
+.overlay-toggle-btn.active-restroom {
+  background: #0f766e !important;
+  border-color: #0f766e !important;
+  color: #ffffff !important;
+}
+
+.custom-map-pin.pin-parking {
+  background: #2563eb;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.45);
+}
+
+.custom-map-pin.pin-restroom {
+  background: #0d9488;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(13, 148, 136, 0.45);
+}
+
+.map-legend .dot-parking {
+  background: #2563eb;
+}
+
+.map-legend .dot-restroom {
+  background: #0d9488;
+}
+
+@media (max-width: 720px) {
+  .map-overlay-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .map-overlay-actions {
+    justify-content: flex-start;
+  }
+
+  .map-overlay-actions .overlay-btn {
+    padding: 5px 9px;
+    font-size: 11px;
   }
 }
